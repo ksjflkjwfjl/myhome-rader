@@ -234,7 +234,7 @@
 
   const matchesQuery = (c, q) => {
     if (!q) return true;
-    const hay = [c.name, c.region, c.district, c.dong, c.station, c.reg_label].join(" ").toLowerCase();
+    const hay = [c.name, c.alias || "", c.region, c.district, c.dong, c.station, c.reg_label].join(" ").toLowerCase();
     return hay.includes(q.toLowerCase());
   };
 
