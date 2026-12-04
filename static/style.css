@@ -1519,3 +1519,8 @@ body.view-presale .viewtab.active { background: var(--ps); border-color: var(--p
   .viewtabs { padding: 6px 10px 6px; }
   .viewtab { font-size: 11px; padding: 5px 6px; }
 }
+
+/* 오늘의 실거래 보기에서는 예산·규제 토글이 의미 없으므로 숨긴다 */
+body.view-daily .mode-seg,
+body.view-daily .toggle-set { display: none; }
+body.view-daily .fbar-spacer { flex: 1 1 auto; }

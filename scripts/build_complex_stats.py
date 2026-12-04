@@ -262,7 +262,7 @@ def build_one(c: dict, used: set) -> dict | None:
 
     # 가격 규모 검증 — 우리 실거래가와 2배 이상 차이 나면 다른 단지로 본다
     ours = c.get("p84") or c.get("p59") or c.get("p114") or c.get("p150")
-    if ours and entry.get("now"):
+    if ours and entry.get("now") and entry.get("type") == 84:
         ratio = entry["now"] / float(ours)
         if ratio < 0.55 or ratio > 1.8:
             return None
