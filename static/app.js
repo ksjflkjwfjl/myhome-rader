@@ -30,6 +30,7 @@
 
   const state = {
     mode: store.get("mode", "live"),
+    view: store.get("view", "live"),
     income: store.get("income", 8000),
     cash: store.get("cash", 30000),
     existing_debt: 0,
@@ -40,25 +41,43 @@
     size: store.get("size", "p84"),
     zone: store.get("zone", "all"),
     sort: store.get("sort", "fit"),
+    psSort: store.get("psSort", "soon"),
+    psContract: store.get("psContract", 0),
+    detailTab: "info",
     q: "",
     noReg: store.get("noReg", false),
     noToheo: store.get("noToheo", false),
     favOnly: store.get("favOnly", false),
     selected: null,
+    psSelected: null,
     hot: null,
     compare: store.json("compare", []).filter((x) => typeof x === "string").slice(0, MAX_CMP),
   };
 
-  let DATA = { complexes: [], regions: null, zones: [], policy: {} };
+  let DATA = { complexes: [], presales: [], regions: null, zones: [], policy: {} };
   let BUDGETS = null;
   let COSTS = {};
+  let PPLANS = {};
+  let STORY_COUNTS = {};
+  let STORY_TAGS = ["실거주", "관심", "분양", "학군·교통"];
+  const CLIENT_ID = (() => {
+    let id = store.get("client", "");
+    if (!id) {
+      id = "c-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+      store.set("client", id);
+    }
+    return id;
+  })();
   let MAP = null;
   let REGION_LAYER = null;
   const MARKERS = new Map();
+  const P_MARKERS = new Map();
   const CARD_EL = new Map();
   let calcSeq = 0;
   let calcTimer = null;
   let sparkSeq = 0;
+  let psSeq = 0;
+  let feedTag = "";
 
   /* ── 서식 ───────────────────────────────────────────────── */
   const fmtEok = (man) => {
@@ -245,6 +264,7 @@
       if (seq !== calcSeq) return;
       BUDGETS = json;
       renderAll();
+      refreshPresalePlans();
     } catch (e) {
       if (seq !== calcSeq) return;
       flashBudgetError();
@@ -580,7 +600,7 @@
     const el = $("activeFilters");
     el.innerHTML = chips.length
       ? chips.join("")
-      : `<span class="fhint">카드를 눌러 상세 · 하트로 찜 · 비교로 1:1 대조</span>`;
+      : `<span class="fhint">${state.view === "presale" ? "카드를 눌러 분양 정보·자금계획 · 하트로 찜" : "카드를 눌러 상세 · 하트로 찜 · 비교로 1:1 대조"}</span>`;
     el.querySelectorAll("[data-clear]").forEach((b) => {
       b.addEventListener("click", () => {
         const k = b.dataset.clear;
@@ -694,6 +714,12 @@
 
   function renderMarkers() {
     if (!MAP) return;
+    if (state.view === "presale") {
+      MARKERS.forEach((marker, id) => { MAP.removeLayer(marker); MARKERS.delete(id); });
+      renderPresaleMarkers();
+      return;
+    }
+    P_MARKERS.forEach((marker, id) => { MAP.removeLayer(marker); P_MARKERS.delete(id); });
     const rows = filterRows();
     const seen = new Set();
 
@@ -769,7 +795,40 @@
   let declutterRaf = 0;
   function scheduleDeclutter() {
     if (declutterRaf) return;
-    declutterRaf = requestAnimationFrame(() => { declutterRaf = 0; declutter(); });
+    declutterRaf = requestAnimationFrame(() => {
+      declutterRaf = 0;
+      if (state.view === "presale") declutterPresale();
+      else declutter();
+    });
+  }
+
+  function declutterPresale() {
+    if (!MAP) return;
+    const zoom = MAP.getZoom();
+    const items = [];
+    P_MARKERS.forEach((marker, id) => {
+      const c = marker._c;
+      if (!c) return;
+      const p = MAP.latLngToContainerPoint([c.lat, c.lng]);
+      const text = fmtShort(c.price);
+      const d = psDday(c);
+      items.push({
+        marker, c, x: p.x, y: p.y,
+        w: Math.max(56, text.length * 7.6 + 34),
+        h: zoom >= 12 ? 44 : 28,
+        prio: (state.psSelected === id || state.hot === id ? -1000 : 0) + (d === null ? 900 : d) + (c.price / 1000000),
+      });
+    });
+    items.sort((a, b) => a.prio - b.prio);
+    const placed = [];
+    items.forEach((it) => {
+      const box = { l: it.x - it.w / 2, r: it.x + it.w / 2, t: it.y - it.h, b: it.y + 2 };
+      const hit = placed.some((o) => !(box.r < o.l || box.l > o.r || box.b < o.t || box.t > o.b));
+      const force = state.psSelected === it.c.id || state.hot === it.c.id;
+      const el = it.marker.getElement();
+      if (el) el.classList.toggle("pin--hidden", hit && !force);
+      if (!hit || force) placed.push(box);
+    });
   }
 
   function declutter() {
@@ -804,6 +863,19 @@
 
   function fitZone(animate = true) {
     if (!MAP) return;
+    if (state.view === "presale") {
+      const rows = filterPresales();
+      if (!rows.length) return;
+      const mapH = MAP.getSize().y || 1;
+      const bottomPad = isMobile() ? Math.round(Math.min(viewportH() * 0.42, mapH * 0.46)) : 56;
+      MAP.fitBounds(L.latLngBounds(rows.map((c) => [c.lat, c.lng])), {
+        paddingTopLeft: [isMobile() ? 16 : 64, 84],
+        paddingBottomRight: [isMobile() ? 16 : 56, bottomPad],
+        maxZoom: 8,
+        animate,
+      });
+      return;
+    }
     const rows = filterRows();
     const src = rows.length ? rows : DATA.complexes.filter(zoneMatch);
     if (!src.length) return;
@@ -917,6 +989,8 @@
     const c = DATA.complexes.find((x) => x.id === id);
     if (!c) return;
     state.selected = id;
+    state.psSelected = null;
+    state.detailTab = "info";
     const ev = evalComplex(c);
     renderMarkers();
     document.querySelectorAll(".pcard").forEach((row) => row.classList.toggle("selected", row.dataset.id === id));
@@ -930,6 +1004,7 @@
 
   function closeDetail() {
     state.selected = null;
+    state.psSelected = null;
     $("detailPanel").classList.remove("open");
     renderMarkers();
     document.querySelectorAll(".pcard").forEach((row) => row.classList.remove("selected"));
@@ -1005,7 +1080,9 @@
           <button class="icon-btn${inCmp ? " is-cmp" : ""}" id="detailCmp" aria-pressed="${inCmp}">${inCmp ? "담김" : "비교"}</button>
         </div>
       </div>
+      ${detailTabsHTML(c.id)}
       <div class="detail-body">
+        <div class="dt-pane" id="dtInfo"${state.detailTab === "story" ? " hidden" : ""}>
         <div class="banner ${bannerCls}">
           ${bannerCls === "ok" ? ICON.check : ICON.alert}
           <span>${bannerText}</span>
@@ -1027,11 +1104,16 @@
           <b>중개보수</b> · 법정 상한요율 5억 미만 0.6%(한도 25만) · 5~9억 0.5% · 9~12억 0.4% · 12~15억 0.5% · 15억↑ 0.6%, 일반과세자 부가세 10% 포함.
           전세가는 국토부 전세가율 기반 추정, 12개월 흐름은 권역 지수 기반 추정입니다.
         </div>
+        </div>
+        <div class="dt-pane" id="dtStory"${state.detailTab === "info" ? " hidden" : ""}>
+          <div class="story-host" id="storyHost"></div>
+        </div>
       </div>`;
 
     $("detailClose").addEventListener("click", closeDetail);
     $("detailFav").addEventListener("click", () => toggleFav(c.id));
     $("detailCmp").addEventListener("click", () => toggleCompare(c.id));
+    bindDetailTabs($("detailPanel"), c.id, () => renderDetail(c, evalComplex(c)));
   }
 
   /* ── 찜 · 비교 ─────────────────────────────────────────── */
@@ -1039,10 +1121,15 @@
     if (FAVS.has(id)) FAVS.delete(id); else FAVS.add(id);
     store.setJson("favs", [...FAVS]);
     syncFavCount();
-    renderList();
+    if (state.view === "presale") renderPresaleList();
+    else renderList();
     if (state.selected === id) {
       const c = DATA.complexes.find((x) => x.id === id);
       if (c) renderDetail(c, evalComplex(c));
+    }
+    if (state.psSelected === id) {
+      const c = psById(id);
+      if (c) renderPresaleDetail(c);
     }
   }
 
@@ -1251,7 +1338,7 @@
       const goingUp = sheetPx < snaps[1] - 1;
       if (goingUp) {
         setSheet(snaps[1] / viewportH());
-        $("buyBox").scrollIntoView({ behavior: "smooth", block: "start" });
+        (state.view === "presale" ? $("presaleBox") : $("buyBox")).scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
         setSheet(snaps[0] / viewportH());
       }
@@ -1330,13 +1417,33 @@
   /* ── 전체 렌더 ─────────────────────────────────────────── */
   function renderAll() {
     renderHeader();
-    renderBuyBox();
-    renderList();
+    renderViewChrome();
+    if (state.view === "presale") {
+      renderPresaleBox();
+      renderPresaleList();
+    } else {
+      renderBuyBox();
+      renderList();
+    }
     renderCompareBar();
   }
 
   /* ── 이벤트 ────────────────────────────────────────────── */
   function bindEvents() {
+    document.querySelectorAll(".view-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        const v = b.dataset.view;
+        if (state.view === v) return;
+        state.view = v;
+        store.set("view", v);
+        state.detailTab = "info";
+        if (state.selected || state.psSelected) closeDetail();
+        renderAll();
+        if (v === "presale" && !Object.keys(PPLANS).length) refreshPresalePlans();
+        fitZone();
+      });
+    });
+
     document.querySelectorAll(".mode-btn").forEach((b) => {
       b.addEventListener("click", () => {
         state.mode = b.dataset.mode;
@@ -1462,10 +1569,17 @@
     });
 
     const onSort = (e) => {
+      if (state.view === "presale") {
+        state.psSort = e.target.value;
+        store.set("psSort", state.psSort);
+        $("sortSelect").value = state.psSort;
+        $("sortSelectMobile").value = state.psSort;
+        renderPresaleList();
+        return;
+      }
       state.sort = e.target.value;
       store.set("sort", state.sort);
       $("sortSelect").value = state.sort;
-    $("sortSelectMobile").value = state.sort;
       $("sortSelectMobile").value = state.sort;
       renderList();
     };
@@ -1478,6 +1592,11 @@
       renderCompareBar();
       renderList();
     });
+    $("storiesBtn").addEventListener("click", openStoryFeed);
+    if ($("storiesFab")) $("storiesFab").addEventListener("click", openStoryFeed);
+    $("storyClose").addEventListener("click", closeStoryFeed);
+    $("storyModal").querySelector("[data-story-close]").addEventListener("click", closeStoryFeed);
+    $("storyRefresh").addEventListener("click", loadFeed);
     $("cmOpen").addEventListener("click", openCompare);
     $("cmpClose").addEventListener("click", closeCompare);
     $("cmpModal").querySelector("[data-cmp-close]").addEventListener("click", closeCompare);
@@ -1494,11 +1613,731 @@
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (!$("cmpModal").hidden) closeCompare();
+        if (!$("storyModal").hidden) closeStoryFeed();
+        else if (!$("cmpModal").hidden) closeCompare();
         else if ($("detailPanel").classList.contains("open")) closeDetail();
         else if (panel.classList.contains("open")) setCond(false);
       }
     });
+  }
+
+  /* ══ 분양예정 레이더 ═════════════════════════════════════ */
+  const PRESALE = () => DATA.presales || [];
+  const psById = (id) => PRESALE().find((c) => c.id === id);
+  const SORT_LIVE = `<option value="fit">예산 딱 맞는 순</option>
+    <option value="price_asc">낮은 실거래가 순</option>
+    <option value="jeonse_desc">전세가율 높은 순</option>
+    <option value="chg_desc">12개월 상승률 순</option>`;
+  const SORT_PS = `<option value="soon">청약 임박 순</option>
+    <option value="price_asc">낮은 분양가 순</option>
+    <option value="units_desc">세대수 많은 순</option>`;
+  let chromeView = null;
+
+  function renderViewChrome() {
+    document.querySelectorAll(".view-btn").forEach((b) => {
+      const on = b.dataset.view === state.view;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    const ps = state.view === "presale";
+    document.body.classList.toggle("view-presale", ps);
+    $("buyBox").hidden = ps;
+    if (ps) $("gapStrip").hidden = true;
+    $("presaleBox").hidden = !ps;
+    document.querySelectorAll(".ps-legend").forEach((el) => { el.hidden = !ps; });
+    if ($("peekBtn")) $("peekBtn").textContent = ps ? "요약 보기" : "예산 보기";
+    if (chromeView !== state.view) {
+      chromeView = state.view;
+      const opts = ps ? SORT_PS : SORT_LIVE;
+      ["sortSelect", "sortSelectMobile"].forEach((sid) => {
+        const sel = $(sid);
+        if (!sel) return;
+        sel.innerHTML = opts;
+        sel.value = ps ? state.psSort : state.sort;
+      });
+    }
+    const badgeK = $("mapModeBadge").querySelector(".k");
+    if (badgeK) badgeK.textContent = ps ? "분양예정" : (state.mode === "gap" ? "갭투자" : "실거주");
+    if (ps) {
+      $("mapBadgeText").textContent = `분양 ${filterPresales().length}곳`;
+    } else if (BUDGETS) {
+      $("mapBadgeText").textContent = state.mode === "gap" ? `갭 ${fmtShort(state.cash)}` : `예산 ${fmtShort(BUDGETS.metro_nonreg.max_price)}`;
+    }
+  }
+
+  function psZoneMatch(c) {
+    switch (state.zone) {
+      case "all": return true;
+      case "seoul_all": return c.region === "서울";
+      case "gangnam": return c.zone === "gangnam";
+      case "core": return c.zone === "core";
+      case "seoul_mid": return c.zone === "seoul_mid" || c.zone === "seoul_north";
+      case "gyeonggi": return c.zone === "gyeonggi";
+      case "local": return c.zone === "local";
+      case "gangwon_jeju": return c.zone === "gangwon_jeju";
+      default: return true;
+    }
+  }
+
+  function filterPresales() {
+    const q = state.q.trim().toLowerCase();
+    return PRESALE().filter((c) => {
+      if (!psZoneMatch(c)) return false;
+      if (q) {
+        const hay = [c.name, c.region, c.district, c.dong, c.builder, c.sale_label, c.stage].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (state.noReg && c.regulated) return false;
+      if (state.noToheo && c.toheo) return false;
+      if (state.favOnly && !FAVS.has(c.id)) return false;
+      return true;
+    });
+  }
+
+  function psDday(c) {
+    if (!c.sale_start) return null;
+    const t = new Date(c.sale_start + "T00:00:00+09:00");
+    const now = new Date();
+    const a = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+    const b = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((a - b) / 86400000);
+  }
+
+  function psDdayBadge(c) {
+    const d = psDday(c);
+    if (d === null) return `<span class="badge b-presale-soft">${esc(c.stage)}</span>`;
+    if (d < 0) return `<span class="badge b-over">청약 마감</span>`;
+    if (d === 0) return `<span class="badge b-ps-soon">D-DAY</span>`;
+    return `<span class="badge b-ps-soon">D-${d}</span>`;
+  }
+
+  function sortedPresales(rows) {
+    const list = [...rows];
+    if (state.psSort === "price_asc") {
+      list.sort((a, b) => a.price - b.price);
+    } else if (state.psSort === "units_desc") {
+      list.sort((a, b) => b.units - a.units);
+    } else {
+      list.sort((a, b) => {
+        const da = psDday(a);
+        const db2 = psDday(b);
+        const ka = da === null ? 9999 : (da < 0 ? 5000 - da : da);
+        const kb = db2 === null ? 9999 : (db2 < 0 ? 5000 - db2 : db2);
+        return ka - kb;
+      });
+    }
+    return list;
+  }
+
+  function renderPresaleBox() {
+    const rows = filterPresales();
+    const withPlan = rows.map((c) => ({ c, plan: PPLANS[c.id] })).filter((r) => r.plan);
+    const okCount = withPlan.filter((r) => r.plan.contract_ok).length;
+    $("psCount").textContent = rows.length;
+    $("psOk").textContent = `계약금 가능 ${okCount}곳`;
+    const known = rows.filter((c) => c.price_kind === "공고");
+    const minRow = rows.reduce((m, c) => (!m || c.price < m.price ? c : m), null);
+    $("psBoxValue").textContent = minRow ? fmtShort(minRow.price) : "—";
+    $("psBoxSub").textContent = minRow
+      ? `최저 분양가 · 공고 ${known.length}곳 · 예상 ${rows.length - known.length}곳`
+      : "분양가 공개 단지 기준";
+    $("psBoxTags").innerHTML = `<span class="ps-tag-k">계약금</span>`
+      + [[0, "공고 기준"], [10, "10%"], [20, "20%"]].map(([v, lab]) =>
+        `<button class="ps-tag${Number(state.psContract) === v ? " on" : ""}" data-psc="${v}">${lab}</button>`
+      ).join("")
+      + `<span class="ps-tag-hint">중도금 60% 집단대출 전제</span>`;
+    $("psBoxTags").querySelectorAll("[data-psc]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.psContract = Number(b.dataset.psc);
+        store.set("psContract", state.psContract);
+        renderPresaleBox();
+        refreshPresalePlans();
+      });
+    });
+  }
+
+  function psCardHTML(c) {
+    const plan = PPLANS[c.id];
+    const regCls = c.reg_type === "toheo" ? "b-toheo" : c.reg_type === "reg" ? "b-reg" : "b-free";
+    const fav = FAVS.has(c.id);
+    const sel = state.psSelected === c.id ? " selected" : "";
+    const stories = STORY_COUNTS[c.id] || 0;
+    const priceTxt = `${c.price_kind === "예상" ? "<span class=\"ps-est\">예상</span>" : ""}${fmtShort(c.price)}`;
+    let planLine = `<span class="pc-note">계약금 계산 중</span>`;
+    if (plan) {
+      const verdict = !plan.contract_ok
+        ? `<span class="pc-note bad">계약금 ${fmtMoney(plan.contract - state.cash)} 부족</span>`
+        : plan.balance_short > 1
+          ? `<span class="pc-note warn">입주 시 ${fmtMoney(plan.balance_short)} 부족</span>`
+          : `<span class="pc-note ok">계약금·잔금 가능</span>`;
+      planLine = `<span class="pc-note">계약금 ${fmtShort(plan.contract)}</span>${verdict}`;
+    }
+    return `
+      <article class="pcard pcard--ps${sel}" data-ps-id="${c.id}" tabindex="0" role="button" aria-label="${esc(c.name)} 분양 상세 보기">
+        <div class="pc-top">
+          <div class="pc-badges">
+            <span class="badge b-presale">분양</span>
+            ${psDdayBadge(c)}
+            <span class="badge ${regCls}">${c.reg_label}</span>
+          </div>
+          <button class="heart${fav ? " on" : ""}" data-fav="${c.id}" aria-pressed="${fav}" aria-label="찜하기">
+            <svg viewBox="0 0 24 24" fill="${fav ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20s-7-4.4-7-9.2A4.1 4.1 0 0112 8a4.1 4.1 0 017 2.8C19 15.6 12 20 12 20z"></path>
+            </svg>
+          </button>
+        </div>
+        <div class="pc-head">
+          <h3 class="pc-name">${c.name}</h3>
+          <div class="pc-price-wrap">
+            <div class="pc-price mono">${priceTxt}</div>
+            <div class="pc-price-k">${esc(c.area)}</div>
+          </div>
+        </div>
+        <div class="pc-meta">${c.region} ${c.district} ${c.dong || ""} · ${c.units.toLocaleString("ko-KR")}세대${c.general_units && c.general_units !== c.units ? ` (일반 ${c.general_units.toLocaleString("ko-KR")})` : ""} · ${esc(c.builder)}</div>
+        <div class="ps-sched">
+          <span class="ps-sched-k">청약</span>
+          <span class="ps-sched-v">${esc(c.sale_label)}</span>
+        </div>
+        <div class="pc-foot">
+          <div class="pc-facts">
+            ${planLine}
+            <span class="pc-note">입주 ${esc(c.move_in)}</span>
+          </div>
+          <button class="story-chip" data-jump-story="${c.id}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5a2.5 2.5 0 01-2.5 2.5H8l-4 3.2V6.5A2.5 2.5 0 016.5 4h11A2.5 2.5 0 0120 6.5z"></path></svg>
+            이야기 <b>${stories}</b>
+          </button>
+        </div>
+      </article>`;
+  }
+
+  function renderPresaleList() {
+    const rows = sortedPresales(filterPresales());
+    const titled = rows.filter((c) => psDday(c) !== null && psDday(c) >= 0).length;
+    $("listTitle").innerHTML = `분양·청약 예정 <b>${rows.length}</b>곳`;
+    $("listCount").textContent = `${state.psSort === "soon" ? "청약 임박 순" : state.psSort === "price_asc" ? "낮은 분양가 순" : "세대수 순"} · 접수 임박 ${titled}곳`;
+    $("peekTitle").textContent = `분양예정 ${rows.length}곳`;
+    const known = rows.filter((c) => c.price_kind === "공고").length;
+    $("peekSub").textContent = `공고 분양가 ${known}곳 · 예상 ${rows.length - known}곳`;
+    renderActiveFilters();
+
+    const el = $("aptList");
+    CARD_EL.clear();
+    if (!rows.length) {
+      el.innerHTML = `<div class="empty"><b>조건에 맞는 분양 단지가 없습니다</b>권역·필터를 바꿔 보세요.</div>`;
+      renderMarkers();
+      return;
+    }
+    el.innerHTML = rows.map(psCardHTML).join("");
+    el.querySelectorAll(".pcard").forEach((card) => {
+      const id = card.dataset.psId;
+      CARD_EL.set(id, card);
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("[data-fav]") || e.target.closest("[data-jump-story]")) return;
+        openPresaleDetail(id, true);
+      });
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPresaleDetail(id, true); }
+      });
+      card.addEventListener("mouseenter", () => setPsHot(id));
+      card.addEventListener("mouseleave", () => setPsHot(null));
+    });
+    el.querySelectorAll("[data-fav]").forEach((b) => {
+      b.addEventListener("click", (e) => { e.stopPropagation(); toggleFav(b.dataset.fav); });
+    });
+    el.querySelectorAll("[data-jump-story]").forEach((b) => {
+      b.addEventListener("click", (e) => { e.stopPropagation(); openPresaleDetail(b.dataset.jumpStory, true, "story"); });
+    });
+    renderMarkers();
+  }
+
+  function setPsHot(id) {
+    P_MARKERS.forEach((marker, cid) => {
+      const root = marker.getElement();
+      const pin = root && root.firstElementChild;
+      if (pin) pin.classList.toggle("is-hot", cid === id);
+    });
+  }
+
+  function psPinHTML(c, hot, selected) {
+    const cls = ["pin", "pin--presale"];
+    if (selected) cls.push("selected");
+    if (hot) cls.push("is-hot");
+    return `<div class="${cls.join(" ")}" data-pin="${c.id}">
+      <span class="pin-body"><span class="pin-flag">분양</span><span class="pin-price">${fmtShort(c.price)}</span></span>
+      <span class="pin-tail"></span>
+      <span class="pin-name">${c.name}</span>
+    </div>`;
+  }
+
+  function renderPresaleMarkers() {
+    if (!MAP) return;
+    const rows = filterPresales();
+    const seen = new Set();
+    rows.forEach((c) => {
+      const hot = state.hot === c.id;
+      const selected = state.psSelected === c.id;
+      const html = psPinHTML(c, hot, selected);
+      const sig = `${hot}|${selected}`;
+      let marker = P_MARKERS.get(c.id);
+      if (!marker) {
+        marker = L.marker([c.lat, c.lng], {
+          icon: L.divIcon({ className: "pin-wrap", html, iconSize: [0, 0], iconAnchor: [0, 0] }),
+          riseOnHover: true,
+          keyboard: false,
+        });
+        marker._c = c;
+        marker._sig = sig;
+        marker.on("click", (e) => {
+          L.DomEvent.stopPropagation(e);
+          openPresaleDetail(c.id, true);
+        });
+        marker.addTo(MAP);
+        P_MARKERS.set(c.id, marker);
+      } else {
+        marker._c = c;
+        if (marker._sig !== sig) {
+          marker._sig = sig;
+          marker.setIcon(L.divIcon({ className: "pin-wrap", html, iconSize: [0, 0], iconAnchor: [0, 0] }));
+        }
+      }
+      marker.setZIndexOffset(selected ? 900 : 300);
+      seen.add(c.id);
+    });
+    P_MARKERS.forEach((marker, id) => {
+      if (!seen.has(id)) { MAP.removeLayer(marker); P_MARKERS.delete(id); }
+    });
+    scheduleDeclutter();
+  }
+
+  async function refreshPresalePlans() {
+    const rows = PRESALE();
+    if (!rows.length) return;
+    const seq = ++psSeq;
+    const items = rows.map((c) => {
+      const base = c.pay && c.pay.contract ? c.pay.contract / 100 : 0.10;
+      return { id: c.id, price: c.price, metro: !!c.metro, regulated: !!c.regulated, contract_rate: state.psContract ? state.psContract / 100 : base };
+    });
+    try {
+      const res = await fetch("/api/presale-plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          income: state.income, cash: state.cash, existing_debt: state.existing_debt,
+          buyer_type: state.buyer, rate_type: state.rateType, base_rate: state.baseRate, years: state.years,
+          items,
+        }),
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (seq !== psSeq) return;
+      PPLANS = json.plans || {};
+      if (state.view === "presale") { renderPresaleBox(); renderPresaleList(); }
+      if (state.psSelected) {
+        const c = psById(state.psSelected);
+        if (c) {
+          const scroller = $("detailPanel").querySelector(".detail-body");
+          const keep = scroller ? scroller.scrollTop : 0;
+          renderPresaleDetail(c);
+          const next = $("detailPanel").querySelector(".detail-body");
+          if (next) next.scrollTop = keep;
+        }
+      }
+    } catch (e) { /* 오프라인 */ }
+  }
+
+  function psPlanHTML(c) {
+    const plan = PPLANS[c.id];
+    if (!plan) {
+      return `<section class="pscard"><div class="pscard-k">분양 자금 계획</div><div class="pscard-loading">계산 중</div></section>`;
+    }
+    const contractPct = plan.contract_rate;
+    const midPct = c.pay && c.pay.mid ? c.pay.mid : 60;
+    const balPct = Math.max(0, 100 - contractPct - midPct);
+    const cashLeft = state.cash - plan.contract;
+    const contractLine = plan.contract_ok
+      ? `<b class="ok">보유현금 대비 ${fmtMoney(cashLeft)} 여유</b>`
+      : `<b class="bad">보유현금 대비 ${fmtMoney(-cashLeft)} 부족</b>`;
+    const balanceLine = plan.balance_short > 1
+      ? `<b class="bad">한도 밖 ${fmtMoney(plan.balance_short)} 부족</b>`
+      : `<b class="ok">대출 한도 안</b>`;
+    return `<section class="pscard">
+      <div class="pscard-top">
+        <div>
+          <div class="pscard-k">분양 자금 계획
+            <span class="pscd-set" role="group" aria-label="계약금 비율">
+              ${[[0, "공고"], [10, "10%"], [20, "20%"]].map(([v, lab]) =>
+                `<button class="pscd${Number(state.psContract) === v ? " on" : ""}" data-pscd="${v}" type="button">${lab}</button>`).join("")}
+            </span>
+          </div>
+          <div class="pscard-v mono">${fmtEok(plan.contract + Math.max(0, plan.balance_need - plan.balance_cap))}</div>
+          <div class="pscard-sub">입주까지 내 돈 (계약금 + 잔금 부족분)</div>
+        </div>
+        <span class="badge ${plan.feasible ? "b-ok" : plan.contract_ok ? "b-near" : "b-over"}">${plan.feasible ? "자금 가능" : plan.contract_ok ? "잔금 부족" : "계약금 부족"}</span>
+      </div>
+      <div class="ps-bars" role="img" aria-label="계약금 중도금 잔금 비율">
+        <span class="ps-bar pc" style="width:${contractPct}%">계약금 ${pct(contractPct, 0)}%</span>
+        <span class="ps-bar mid" style="width:${midPct}%">중도금 ${pct(midPct, 0)}%</span>
+        <span class="ps-bar bal" style="width:${balPct}%">잔금 ${pct(balPct, 0)}%</span>
+      </div>
+      <ul class="ps-lines">
+        <li><span>계약금 <em>${pct(contractPct, 0)}% · 자기자금</em></span><b>${fmtMoney(plan.contract)}</b><i>${contractLine}</i></li>
+        <li><span>중도금 <em>${pct(midPct, 0)}% · 집단대출</em></span><b>${fmtMoney(plan.mid)}</b><i>이자후불제 전제 · 개인 신용 심사</i></li>
+        <li><span>잔금 <em>${pct(balPct, 0)}% + 취득세·복비 ${fmtMoney(plan.closing)}</em></span><b>${fmtMoney(plan.balance + plan.closing)}</b><i>입주 시 주담대 ${fmtMoney(plan.balance_cap)} 한도 · ${balanceLine}</i></li>
+      </ul>
+      <div class="ps-foot">
+        <span>잔금 대출 한도 <b class="mono">${fmtEok(plan.balance_cap)}</b> <em>LTV ${plan.ltv_pct}% · ${esc(plan.bottleneck)}</em></span>
+        <span>월 원리금 <b class="mono">${plan.monthly.toLocaleString("ko-KR")}만</b> <em>${state.years}년 · ${state.baseRate.toFixed(1)}%</em></span>
+      </div>
+      <p class="ps-caution">중도금 집단대출은 계약금 완납 후 실행되며, 금융기관 심사에 따라 한도가 줄거나 실행되지 않을 수 있습니다. 잔금 대출은 스트레스 DSR 40% · LTV · 주담대 상한을 함께 본 값입니다.</p>
+    </section>`;
+  }
+
+  function psScheduleHTML(c) {
+    const steps = [
+      ["청약 접수", c.sale_label],
+      ["당첨 발표", c.award_label],
+      ["입주", c.move_in],
+    ];
+    return `<div class="ps-schedule">${steps.map(([k, v]) => `
+      <div class="ps-step"><span class="ps-step-k">${k}</span><span class="ps-step-v">${esc(v || "미정")}</span></div>`).join("")}</div>`;
+  }
+
+  function openPresaleDetail(id, fromList, tab) {
+    const c = psById(id);
+    if (!c) return;
+    state.psSelected = id;
+    state.selected = null;
+    state.detailTab = tab || "info";
+    document.querySelectorAll(".pcard").forEach((row) => row.classList.toggle("selected", row.dataset.psId === id));
+    renderMarkers();
+    renderPresaleDetail(c);
+    $("detailPanel").classList.add("open");
+    if (isMobile()) setSheet(0.97);
+    if (fromList || isMobile()) flyToComplex(c);
+    const scroller = $("detailPanel").querySelector(".detail-body");
+    if (scroller) scroller.scrollTop = 0;
+  }
+
+  function renderPresaleDetail(c) {
+    const plan = PPLANS[c.id];
+    const regCls = c.reg_type === "toheo" ? "b-toheo" : c.reg_type === "reg" ? "b-reg" : "b-free";
+    const fav = FAVS.has(c.id);
+    const d = psDday(c);
+    const ddayTxt = d === null ? c.stage : d < 0 ? "청약 마감" : d === 0 ? "D-DAY" : `D-${d}`;
+    const lat = c.lat.toFixed(6);
+    const lng = c.lng.toFixed(6);
+    const kakao = `https://map.kakao.com/link/map/${encodeURIComponent(c.name)},${lat},${lng}`;
+    const naver = `https://land.naver.com/search/search.naver?query=${encodeURIComponent(c.name + " " + (c.dong || c.district))}`;
+    const google = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+    const priceLabel = c.price_kind === "예상" ? "예상 분양가" : "분양가(공고)";
+
+    $("detailPanel").innerHTML = `
+      <div class="detail-head">
+        <button class="icon-btn d-back" id="detailClose" aria-label="목록으로 돌아가기">${ICON.back}</button>
+        <div class="detail-head-main">
+          <div class="badges">
+            <span class="badge b-presale">분양예정</span>
+            <span class="badge ${d !== null && d >= 0 ? "b-ps-soon" : "b-free"}">${esc(ddayTxt)}</span>
+            <span class="badge ${regCls}">${c.reg_label}</span>
+          </div>
+          <div class="detail-title">${c.name}</div>
+          <div class="detail-meta">${c.region} ${c.district} ${c.dong || ""} · ${c.units.toLocaleString("ko-KR")}세대 · ${esc(c.builder)}</div>
+        </div>
+        <div class="detail-actions">
+          <button class="icon-btn${fav ? " is-fav" : ""}" id="detailFav" aria-pressed="${fav}" aria-label="찜하기">${ICON.heart}</button>
+        </div>
+      </div>
+      ${detailTabsHTML(c.id)}
+      <div class="detail-body">
+        <div class="dt-pane" id="dtInfo"${state.detailTab === "story" ? " hidden" : ""}>
+          <div class="banner ok">${ICON.check}<span>${esc(c.sale_label)} · 입주 ${esc(c.move_in)}. ${c.price_kind === "예상" ? "분양가는 공고 전 추정치입니다." : "입주자모집공고 공급금액 기준입니다."}</span></div>
+          ${psPlanHTML(c)}
+          <div class="dgrid">
+            <div class="dcell key"><div class="k">${priceLabel}</div><div class="v mono">${fmtEok(c.price)}${c.price_kind === "예상" ? `<small>예상</small>` : ""}</div></div>
+            <div class="dcell key"><div class="k">대표 주택형</div><div class="v" style="font-size:13px">${esc(c.area)}</div></div>
+            <div class="dcell"><div class="k">총 세대수</div><div class="v mono">${c.units.toLocaleString("ko-KR")}세대</div></div>
+            <div class="dcell"><div class="k">일반분양</div><div class="v mono">${c.general_units.toLocaleString("ko-KR")}세대</div></div>
+            <div class="dcell"><div class="k">시공사</div><div class="v" style="font-size:13px">${esc(c.builder)}</div></div>
+            <div class="dcell"><div class="k">입주 예정</div><div class="v" style="font-size:13px">${esc(c.move_in)}</div></div>
+            <div class="dcell wide"><div class="k">분양가 산정</div><div class="v" style="font-size:12.5px;font-weight:600">${esc(c.price_note)}</div></div>
+          </div>
+          <div class="section-label">분양 일정</div>
+          ${psScheduleHTML(c)}
+          <div class="note"><b>단지 개요</b> · ${esc(c.note)}</div>
+          <div class="note ps-source"><b>출처</b> · ${esc(c.source)} · 일정과 분양가는 사업주체 사정·공고 정정으로 바뀔 수 있으니 청약 전 청약홈 입주자모집공고 원문을 확인하세요.</div>
+          <div class="section-label">지도에서 더 보기</div>
+          <div class="link-row">
+            <a class="link-btn primary" href="${kakao}" target="_blank" rel="noopener">카카오맵 ${ICON.ext}</a>
+            <a class="link-btn" href="${naver}" target="_blank" rel="noopener">네이버부동산</a>
+            <a class="link-btn" href="${google}" target="_blank" rel="noopener">구글맵</a>
+            <a class="link-btn" href="https://www.applyhome.co.kr" target="_blank" rel="noopener">청약홈</a>
+          </div>
+          <div class="rate-note">
+            <b>계산 기준</b> · 계약금은 설정 비율(기본 공고 비율)로 자기자금, 중도금은 분양가 60% 집단대출(이자후불제) 전제, 잔금은 입주 시 주담대로 조달합니다.
+            잔금 대출 한도는 2026년 12월 3단계 스트레스 DSR(수도권·규제지역 3.0%, 주기형 40% 반영) · LTV(규제지역 40%, 생애최초 70%) · 주담대 상한 6억/4억/2억 중 가장 낮은 값입니다.
+            취득세·중개보수는 공고 분양가 기준 추정이며, 발코니 확장·유상옵션은 포함하지 않았습니다.
+          </div>
+        </div>
+        <div class="dt-pane" id="dtStory"${state.detailTab === "info" ? " hidden" : ""}>
+          <div class="story-host" id="storyHost"></div>
+        </div>
+      </div>`;
+
+    $("detailClose").addEventListener("click", closeDetail);
+    $("detailFav").addEventListener("click", () => toggleFav(c.id));
+    $("detailPanel").querySelectorAll("[data-pscd]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.psContract = Number(b.dataset.pscd);
+        store.set("psContract", state.psContract);
+        renderPresaleBox();
+        refreshPresalePlans();
+      });
+    });
+    bindDetailTabs($("detailPanel"), c.id, () => renderPresaleDetail(c));
+  }
+
+  /* ══ 단지 이야기 ═════════════════════════════════════════ */
+  function detailTabsHTML(cid) {
+    const n = STORY_COUNTS[cid] || 0;
+    return `<div class="detail-tabs" role="tablist" aria-label="상세 보기">
+      <button class="dt-tab${state.detailTab === "info" ? " active" : ""}" data-dtab="info" role="tab" aria-selected="${state.detailTab === "info"}">정보</button>
+      <button class="dt-tab${state.detailTab === "story" ? " active" : ""}" data-dtab="story" role="tab" aria-selected="${state.detailTab === "story"}">단지 이야기<b>${n}</b></button>
+    </div>`;
+  }
+
+  function bindDetailTabs(panel, cid, rerender) {
+    const show = (tab) => {
+      state.detailTab = tab;
+      panel.querySelectorAll("[data-dtab]").forEach((b) => {
+        const on = b.dataset.dtab === tab;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      const info = panel.querySelector("#dtInfo");
+      const story = panel.querySelector("#dtStory");
+      if (info) info.hidden = tab !== "info";
+      if (story) story.hidden = tab !== "story";
+      if (tab === "story" && story) loadStoryHost(story.querySelector("#storyHost"), cid, rerender);
+    };
+    panel.querySelectorAll("[data-dtab]").forEach((b) => {
+      b.addEventListener("click", () => show(b.dataset.dtab));
+    });
+    if (state.detailTab === "story") {
+      const story = panel.querySelector("#dtStory");
+      if (story) loadStoryHost(story.querySelector("#storyHost"), cid, rerender);
+    }
+  }
+
+  function timeAgo(iso) {
+    const t = Date.parse(iso);
+    if (!t) return "";
+    const diff = (Date.now() - t) / 1000;
+    if (diff < 60) return "방금 전";
+    if (diff < 3600) return `${Math.floor(diff / 60)}분 전`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}시간 전`;
+    if (diff < 86400 * 7) return `${Math.floor(diff / 86400)}일 전`;
+    const d = new Date(t);
+    return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  const LIKE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.2A4.1 4.1 0 0112 8a4.1 4.1 0 017 2.8C19 15.6 12 20 12 20z"></path></svg>';
+  const DEFAULT_NICK = "익명 예비매수자";
+
+  function storyItemHTML(s, opts = {}) {
+    const jump = opts.jump
+      ? `<button class="si-jump" data-jump="${s.complex_id}">${esc(s.complex_name)} <span>보기</span></button>`
+      : "";
+    return `<article class="story-item${s.seed ? " is-seed" : ""}" data-sid="${s.id}">
+      <div class="si-top">
+        <span class="si-tag">${esc(s.tag)}</span>
+        <b class="si-nick">${esc(s.nickname)}</b>
+        ${jump}
+        <span class="si-time">${timeAgo(s.created_at)}</span>
+      </div>
+      <p class="si-body">${esc(s.body)}</p>
+      <div class="si-foot">
+        ${s.seed ? `<span class="si-seed">운영 안내 글</span>` : `<span class="si-kind">${s.complex_id === "general" ? "동네 전체" : "단지 글"}</span>`}
+        <button class="si-like${s.liked ? " on" : ""}" data-like="${s.id}" aria-pressed="${s.liked}">${LIKE_ICON}공감 <b>${s.likes}</b></button>
+      </div>
+    </article>`;
+  }
+
+  function bindStoryItems(host, reload) {
+    host.querySelectorAll("[data-like]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        if (b.classList.contains("on")) return;
+        b.disabled = true;
+        try {
+          const res = await fetch(`/api/stories/${b.dataset.like}/like`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ client_id: CLIENT_ID }),
+          });
+          const json = await res.json();
+          if (json.ok) {
+            b.classList.add("on");
+            b.setAttribute("aria-pressed", "true");
+            const n = b.querySelector("b");
+            if (n) n.textContent = json.likes;
+          }
+        } catch (e) { /* 오프라인 */ }
+        b.disabled = false;
+      });
+    });
+    host.querySelectorAll("[data-jump]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const cid = b.dataset.jump;
+        closeStoryFeed();
+        if (psById(cid)) openPresaleDetail(cid, true);
+        else if (cid === "general") openStoryFeed();
+        else openDetail(cid, true);
+        if (reload) reload();
+      });
+    });
+  }
+
+  async function loadStoryHost(host, cid, rerender) {
+    if (!host) return;
+    host.innerHTML = `<div class="story-loading">단지 이야기를 불러오는 중</div>`;
+    let payload = null;
+    try {
+      const res = await fetch(`/api/stories?complex_id=${encodeURIComponent(cid)}&client_id=${CLIENT_ID}&limit=40`);
+      payload = await res.json();
+    } catch (e) { payload = null; }
+    if (!payload || !payload.ok) {
+      host.innerHTML = `<div class="story-loading">이야기를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.</div>`;
+      return;
+    }
+    STORY_COUNTS[cid] = payload.total;
+    const stories = payload.stories.filter((s) => !s.seed);
+    const seeds = payload.stories.filter((s) => s.seed);
+    const nick = store.get("nick", "") || "";
+    host.innerHTML = `
+      <div class="story-form">
+        <div class="sf-row">
+          <input type="text" class="sf-nick" id="sfNick" maxlength="20" placeholder="닉네임 (기본 ${DEFAULT_NICK})" value="${esc(nick)}" aria-label="닉네임">
+          <div class="sf-tags" role="group" aria-label="태그">
+            ${STORY_TAGS.map((t, i) => `<button class="sf-tag${i === 1 ? " on" : ""}" data-sftag="${t}" type="button">${t}</button>`).join("")}
+          </div>
+        </div>
+        <textarea class="sf-body" id="sfBody" maxlength="400" rows="3" placeholder="이 단지 입지·교통·학군·분양가에 대한 이야기를 남겨 보세요. (최대 400자)" aria-label="단지 이야기 쓰기"></textarea>
+        <div class="sf-foot">
+          <span class="sf-count" id="sfCount">0/400</span>
+          <button class="btn-primary sf-submit" id="sfSubmit" type="button">등록</button>
+        </div>
+        <div class="sf-msg" id="sfMsg" hidden></div>
+      </div>
+      <div class="story-list" id="storyList">
+        ${stories.length ? stories.map((s) => storyItemHTML(s)).join("") : `<div class="story-empty">아직 올라온 이야기가 없습니다. 첫 이야기를 남겨 보세요.</div>`}
+      </div>
+      ${seeds.length ? `<div class="story-seed-label">운영 안내 글 · 단지 특성과 입지 정보를 정리한 참고 글</div>
+      <div class="story-list seed-list">${seeds.map((s) => storyItemHTML(s)).join("")}</div>` : ""}`;
+
+    host.querySelectorAll("[data-sftag]").forEach((b) => {
+      b.addEventListener("click", () => {
+        host.querySelectorAll("[data-sftag]").forEach((x) => x.classList.toggle("on", x === b));
+      });
+    });
+    const body = host.querySelector("#sfBody");
+    const count = host.querySelector("#sfCount");
+    body.addEventListener("input", () => { count.textContent = `${body.value.length}/400`; });
+    const submit = async () => {
+      const text = body.value.trim();
+      const msg = host.querySelector("#sfMsg");
+      if (text.length < 2) {
+        msg.hidden = false;
+        msg.className = "sf-msg bad";
+        msg.textContent = "두 글자 이상 적어 주세요.";
+        return;
+      }
+      const tagBtn = host.querySelector("[data-sftag].on");
+      const nickInput = host.querySelector("#sfNick");
+      const nickname = nickInput.value.trim();
+      store.set("nick", nickname);
+      const btn = host.querySelector("#sfSubmit");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/stories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            complex_id: cid,
+            nickname,
+            tag: tagBtn ? tagBtn.dataset.sftag : "관심",
+            body: text,
+            client_id: CLIENT_ID,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) throw new Error(json.message || "등록 실패");
+        STORY_COUNTS[cid] = json.count;
+        syncStoryTotal();
+        if (rerender) rerender();
+        else loadStoryHost(host, cid, rerender);
+      } catch (err) {
+        btn.disabled = false;
+        msg.hidden = false;
+        msg.className = "sf-msg bad";
+        msg.textContent = err.message || "등록하지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
+      }
+    };
+    host.querySelector("#sfSubmit").addEventListener("click", submit);
+    body.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); submit(); }
+    });
+    bindStoryItems(host, rerender);
+    syncStoryTotal();
+  }
+
+  function syncStoryTotal() {
+    const total = Object.values(STORY_COUNTS).reduce((a, b) => a + b, 0);
+    ["storyTotal", "storyFabCount"].forEach((id) => {
+      const el = $(id);
+      if (el) el.textContent = total;
+    });
+  }
+
+  function renderFeedTags() {
+    const el = $("storyFeedTags");
+    if (!el) return;
+    el.innerHTML = `<button class="sf-tag${feedTag === "" ? " on" : ""}" data-ftag="">전체</button>`
+      + STORY_TAGS.map((t) => `<button class="sf-tag${feedTag === t ? " on" : ""}" data-ftag="${t}">${t}</button>`).join("");
+    el.querySelectorAll("[data-ftag]").forEach((b) => {
+      b.addEventListener("click", () => { feedTag = b.dataset.ftag; renderFeedTags(); loadFeed(); });
+    });
+  }
+
+  async function loadFeed() {
+    const host = $("storyFeed");
+    host.innerHTML = `<div class="story-loading">불러오는 중</div>`;
+    try {
+      const qs = new URLSearchParams({ limit: "50", client_id: CLIENT_ID });
+      if (feedTag) qs.set("tag", feedTag);
+      const res = await fetch(`/api/stories?${qs.toString()}`);
+      const json = await res.json();
+      if (!json.ok) throw new Error();
+      if (json.counts) STORY_COUNTS = json.counts;
+      syncStoryTotal();
+      host.innerHTML = json.stories.length
+        ? json.stories.map((s) => storyItemHTML(s, { jump: true })).join("")
+        : `<div class="story-empty">아직 올라온 이야기가 없습니다.</div>`;
+      bindStoryItems(host, loadFeed);
+    } catch (e) {
+      host.innerHTML = `<div class="story-loading">이야기를 불러오지 못했습니다.</div>`;
+    }
+  }
+
+  function openStoryFeed() {
+    $("storyModal").hidden = false;
+    document.body.classList.add("modal-open");
+    renderFeedTags();
+    loadFeed();
+  }
+
+  function closeStoryFeed() {
+    $("storyModal").hidden = true;
+    document.body.classList.remove("modal-open");
   }
 
   /* ── 시작 ──────────────────────────────────────────────── */
@@ -1533,6 +2372,9 @@
     }
 
     if (!DATA.zones.some((z) => z.id === state.zone)) state.zone = "all";
+    if (!Array.isArray(DATA.presales)) DATA.presales = [];
+    STORY_COUNTS = DATA.story_counts || {};
+    if (Array.isArray(DATA.story_tags) && DATA.story_tags.length) STORY_TAGS = DATA.story_tags;
     state.compare = state.compare.filter((id) => DATA.complexes.some((c) => c.id === id));
     [...FAVS].forEach((id) => { if (!DATA.complexes.some((c) => c.id === id)) FAVS.delete(id); });
 
@@ -1548,7 +2390,10 @@
     initRegions();
     renderZoneChips();
     renderHeader();
+    renderViewChrome();
+    syncStoryTotal();
     await refreshBudgets();
+    refreshPresalePlans();
     renderCompareBar();
     fitZone(false);
     setTimeout(() => { if (MAP) MAP.invalidateSize(); fitZone(false); }, 320);

@@ -948,3 +948,279 @@ input[type="range"]::-moz-range-thumb {
 
 /* 겹침 정리로 숨겨진 핀 */
 .pin-wrap.pin--hidden { display: none; }
+
+/* ══════════════════════════════════════════════════════════
+   분양예정 레이더 · 단지 이야기 (homefit-v4)
+   ══════════════════════════════════════════════════════════ */
+[hidden] { display: none !important; }
+
+:root {
+  --ps: #6d28d9;
+  --ps-deep: #5b21b6;
+  --ps-soft: #f3eeff;
+  --ps-line: #ded2fb;
+}
+
+/* ── 보기 전환 ─────────────────────────────────────────── */
+.view-seg button.active { color: #fff; background: var(--ink); box-shadow: var(--shadow-sm); }
+.view-seg .view-btn[data-view="presale"].active { background: var(--ps); color: #fff; }
+body.view-presale .mode-seg,
+body.view-presale .size-seg { display: none; }
+
+.stories-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2);
+  border-radius: 9px; padding: 7px 11px; font-size: 12px; font-weight: 700; white-space: nowrap;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.stories-btn:hover { color: var(--ink); border-color: var(--ink-3); background: var(--cream); }
+.stories-btn svg { width: 15px; height: 15px; }
+.stories-btn b {
+  font-family: var(--mono); font-size: 11px; font-weight: 700;
+  background: var(--orange-soft); color: var(--orange-deep);
+  border: 1px solid var(--orange-line); border-radius: 999px; padding: 1px 6px;
+}
+
+/* ── 분양 요약 박스 ────────────────────────────────────── */
+.psbox {
+  border: 1px solid var(--ps-line); border-radius: var(--r-lg);
+  background: linear-gradient(180deg, #faf7ff 0%, #ffffff 76%);
+  padding: 13px 14px 12px;
+}
+.psbox-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.psbox-k { display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 800; color: var(--ps-deep); letter-spacing: 0.02em; }
+.ps-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ps); box-shadow: 0 0 0 3px rgba(109, 40, 217, .12); }
+.psbox-v { font-size: 25px; font-weight: 700; letter-spacing: -0.05em; margin-top: 4px; }
+.psbox-sub { font-size: 11px; color: var(--ink-3); font-weight: 600; margin-top: 2px; }
+.psbox-r { text-align: right; }
+.psbox-stat { display: flex; align-items: baseline; gap: 4px; justify-content: flex-end; }
+.psbox-stat b { font-family: var(--mono); font-size: 19px; font-weight: 700; }
+.psbox-stat span { font-size: 10.5px; color: var(--ink-3); font-weight: 700; }
+.psbox-pct { font-size: 10.5px; color: var(--ink-2); font-weight: 700; margin-top: 2px; }
+.psbox-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--ps-line); }
+.ps-tag-k { font-size: 10.5px; font-weight: 800; color: var(--ink-3); margin-right: 2px; }
+.ps-tag {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+}
+.ps-tag.on { background: var(--ps); border-color: var(--ps); color: #fff; }
+.ps-tag-hint { font-size: 10px; color: var(--ink-4); font-weight: 600; margin-left: auto; }
+
+/* ── 분양 배지 · 카드 ──────────────────────────────────── */
+.b-presale { background: var(--ps-soft); color: var(--ps-deep); border-color: var(--ps-line); }
+.b-presale-soft { background: #fff; color: var(--ps-deep); border-color: var(--ps-line); }
+.b-ps-soon { background: var(--ps); color: #fff; border-color: var(--ps-deep); }
+
+.pcard--ps { border-left-color: var(--ps-line); }
+.pcard--ps:hover { border-color: var(--ps); box-shadow: 0 6px 20px rgba(109, 40, 217, .10); }
+.ps-est {
+  font-size: 9px; font-weight: 800; color: var(--ps-deep);
+  background: var(--ps-soft); border: 1px solid var(--ps-line);
+  border-radius: 4px; padding: 1px 4px; margin-right: 4px; vertical-align: 1px;
+}
+.ps-sched {
+  display: flex; align-items: baseline; gap: 7px;
+  margin-top: 8px; padding: 6px 8px; border-radius: 8px;
+  background: #fbf9ff; border: 1px solid #efe7fd;
+}
+.ps-sched-k { font-size: 9.5px; font-weight: 800; color: var(--ps-deep); letter-spacing: 0.04em; flex: 0 0 auto; }
+.ps-sched-v { font-size: 11.5px; font-weight: 700; color: var(--ink-2); }
+.story-chip {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  border-radius: 8px; padding: 5px 8px; font-size: 10.5px; font-weight: 700;
+}
+.story-chip svg { width: 13px; height: 13px; }
+.story-chip b { font-family: var(--mono); color: var(--orange-deep); }
+.story-chip:hover { border-color: var(--ink-3); color: var(--ink); }
+
+.pin--presale .pin-body { background: var(--ps); }
+.pin--presale .pin-tail { border-top-color: var(--ps); }
+.pin--presale .pin-flag {
+  font-size: 8.5px; font-weight: 800; letter-spacing: 0.02em;
+  background: rgba(255, 255, 255, .22); border-radius: 3px; padding: 1px 3px;
+}
+.pin--presale.is-hot .pin-body,
+.pin--presale.selected .pin-body { background: var(--ps-deep); }
+.pin--presale.selected .pin-body { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ps); }
+
+/* ── 상세 탭 ───────────────────────────────────────────── */
+.detail-tabs {
+  display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--line);
+  flex: 0 0 auto; background: var(--surface);
+}
+.dt-tab {
+  border: 0; background: transparent; color: var(--ink-3);
+  font-size: 12.5px; font-weight: 800; padding: 9px 10px 10px;
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.dt-tab:hover { color: var(--ink); }
+.dt-tab.active { color: var(--ink); border-bottom-color: var(--orange); }
+.dt-tab b {
+  font-family: var(--mono); font-size: 10px; font-weight: 700;
+  background: var(--cream-2); color: var(--ink-2); border-radius: 999px; padding: 1px 5px;
+}
+.dt-pane[hidden] { display: none !important; }
+
+/* ── 분양 자금 계획 ────────────────────────────────────── */
+.pscard {
+  border: 1px solid var(--ps-line); border-radius: var(--r-lg);
+  background: linear-gradient(180deg, #fbf8ff 0%, #ffffff 64%);
+  padding: 13px 14px 12px; margin-bottom: 12px;
+}
+.pscard-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.pscard-k { font-size: 10.5px; font-weight: 800; color: var(--ps-deep); letter-spacing: 0.02em; }
+.pscard-k em { font-style: normal; font-weight: 700; color: var(--ink-3); margin-left: 4px; }
+.pscard-v { font-size: 22px; font-weight: 700; letter-spacing: -0.05em; margin-top: 3px; }
+.pscard-sub { font-size: 10.5px; color: var(--ink-3); font-weight: 600; margin-top: 1px; }
+.pscard-loading { font-size: 12px; color: var(--ink-3); padding: 10px 0 4px; }
+.ps-bars { display: flex; height: 22px; border-radius: 6px; overflow: hidden; margin: 11px 0 9px; }
+.ps-bar {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 9.5px; font-weight: 800; color: #fff; white-space: nowrap; overflow: hidden;
+}
+.ps-bar.pc { background: var(--orange); }
+.ps-bar.mid { background: #a78bfa; }
+.ps-bar.bal { background: #4c1d95; }
+.ps-lines { list-style: none; margin: 0; padding: 0; }
+.ps-lines li {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 10px;
+  padding: 7px 0; border-bottom: 1px dashed var(--line);
+}
+.ps-lines li:last-child { border-bottom: 0; }
+.ps-lines span { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.ps-lines span em { font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--ink-3); margin-left: 4px; }
+.ps-lines b { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--ink); text-align: right; }
+.ps-lines i { grid-column: 1 / -1; font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--ink-3); }
+.ps-lines i b.ok, .ps-lines i .ok { color: var(--green); }
+.ps-lines i b.bad, .ps-lines i .bad { color: var(--red); }
+.ps-foot {
+  display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 9px; padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.ps-foot span { font-size: 10.5px; font-weight: 700; color: var(--ink-2); }
+.ps-foot b { font-size: 12px; }
+.ps-foot em { font-style: normal; font-size: 10px; font-weight: 600; color: var(--ink-3); }
+.ps-caution { font-size: 10px; line-height: 1.5; color: var(--ink-3); margin-top: 8px; }
+.ps-source { background: #fbf9ff; border-color: #efe7fd; }
+
+.ps-schedule { display: grid; gap: 6px; }
+.ps-step {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff;
+}
+.ps-step-k { flex: 0 0 62px; font-size: 10.5px; font-weight: 800; color: var(--ps-deep); }
+.ps-step-v { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+
+/* ── 단지 이야기 ───────────────────────────────────────── */
+.story-host { padding-bottom: 6px; }
+.story-loading, .story-empty {
+  padding: 22px 8px; text-align: center; font-size: 12px; color: var(--ink-3); font-weight: 600;
+}
+.story-form { border: 1px solid var(--line); border-radius: var(--r-md); background: #fff; padding: 10px 11px; }
+.sf-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sf-nick {
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px;
+  font-size: 11.5px; font-weight: 600; min-width: 150px; flex: 1 1 150px; background: var(--cream);
+}
+.sf-nick:focus, .sf-body:focus { outline: 2px solid var(--orange-line); outline-offset: -1px; }
+.sf-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.sf-tag {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  font-size: 10.5px; font-weight: 700; padding: 4px 8px; border-radius: 999px;
+}
+.sf-tag.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.sf-body {
+  width: 100%; margin-top: 8px; border: 1px solid var(--line); border-radius: 9px;
+  padding: 8px 10px; font-size: 12.5px; line-height: 1.55; resize: vertical; background: var(--cream);
+}
+.sf-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; }
+.sf-count { font-family: var(--mono); font-size: 10px; color: var(--ink-4); }
+.sf-submit { padding: 6px 14px; font-size: 12px; }
+.sf-msg { font-size: 11px; font-weight: 700; margin-top: 6px; }
+.sf-msg.bad { color: var(--red); }
+.sf-msg.ok { color: var(--green); }
+
+.story-list { display: grid; gap: 8px; margin-top: 10px; }
+.story-item { border: 1px solid var(--line); border-radius: var(--r-md); background: #fff; padding: 9px 11px 8px; }
+.story-item.is-seed { background: #fcfbf9; border-style: dashed; }
+.si-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.si-tag {
+  font-size: 9.5px; font-weight: 800; color: var(--orange-deep);
+  background: var(--orange-soft); border: 1px solid var(--orange-line);
+  border-radius: 4px; padding: 1px 5px;
+}
+.si-nick { font-size: 11.5px; font-weight: 800; color: var(--ink); }
+.si-time { font-size: 10px; color: var(--ink-4); font-weight: 600; margin-left: auto; }
+.si-jump {
+  border: 0; background: transparent; color: var(--ink-2); font-size: 10.5px; font-weight: 800;
+  padding: 1px 2px; border-bottom: 1px solid var(--line-strong);
+}
+.si-jump span { color: var(--orange-deep); font-weight: 700; }
+.si-body { font-size: 12.5px; line-height: 1.6; color: var(--ink-2); margin-top: 5px; white-space: pre-wrap; word-break: break-word; }
+.si-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; }
+.si-seed, .si-kind { font-size: 9.5px; font-weight: 700; color: var(--ink-4); }
+.si-like {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  border-radius: 999px; padding: 3px 9px; font-size: 10.5px; font-weight: 700;
+}
+.si-like svg { width: 12px; height: 12px; }
+.si-like b { font-family: var(--mono); font-size: 10.5px; }
+.si-like.on { background: var(--orange-soft); border-color: var(--orange-line); color: var(--orange-deep); }
+.si-like.on svg { fill: currentColor; }
+.si-like:disabled { opacity: .7; cursor: default; }
+.story-seed-label {
+  font-size: 10px; font-weight: 800; color: var(--ink-3); letter-spacing: 0.03em;
+  margin: 14px 0 6px;
+}
+
+/* ── 동네 이야기 피드 ──────────────────────────────────── */
+.story-card { width: min(760px, 94vw); max-height: 86vh; }
+.story-feed-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
+}
+.story-tags { display: flex; gap: 5px; flex-wrap: wrap; }
+.story-refresh {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+  font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 8px;
+}
+.story-refresh:hover { border-color: var(--ink-3); color: var(--ink); }
+.story-feed { flex: 1 1 auto; overflow-y: auto; padding: 12px 16px 20px; display: grid; gap: 8px; align-content: start; }
+.story-feed .story-item { padding: 11px 13px 10px; }
+.story-feed .si-body { font-size: 13px; }
+
+@media (max-width: 1020px) {
+  .psbox-v { font-size: 22px; }
+  .detail-tabs { padding: 0 12px; }
+  .story-card { width: 100%; max-height: 92vh; }
+  .ps-tag-hint { display: none; }
+}
+
+/* ── 모바일 이야기 FAB · 분양 뷰 정리 ─────────────────── */
+body.view-presale .lr-budget { display: none; }
+.story-fab { display: none; }
+@media (max-width: 1020px) {
+  .story-fab {
+    position: absolute; right: 10px; top: 52px; z-index: 700;
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 34px; padding: 0 11px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink-2);
+    font-size: 11.5px; font-weight: 800;
+    box-shadow: var(--shadow-sm);
+  }
+  .story-fab svg { width: 14px; height: 14px; }
+  .story-fab b {
+    font-family: var(--mono); font-size: 10.5px; font-weight: 700;
+    background: var(--orange-soft); color: var(--orange-deep);
+    border: 1px solid var(--orange-line); border-radius: 999px; padding: 0 5px;
+  }
+}
+.pscd-set { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
+.pscd {
+  border: 1px solid var(--ps-line); background: #fff; color: var(--ps-deep);
+  font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 999px;
+}
+.pscd.on { background: var(--ps); border-color: var(--ps); color: #fff; }

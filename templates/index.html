@@ -4,10 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#F37021">
-<meta name="description" content="HomeFit — 연봉·현금·대출규제로 역산한 실제 매수 가능 예산과 실거래가를 전국 실제 지도에서 확인하세요. 취득세·중개보수까지 포함한 총 필요 현금과 단지 1:1 비교.">
-<meta property="og:title" content="HomeFit · 내 연봉·현금으로 찾는 내집마련 실거래 지도">
-<meta property="og:description" content="2026년 12월 대출규제로 역산한 내 예산, 취득세·복비까지 포함한 총 필요 현금, 전국 실거래 지도.">
-<title>HomeFit · 내 연봉·현금으로 찾는 내집마련 실거래 지도</title>
+<meta name="description" content="HomeFit — 연봉·현금·대출규제로 역산한 실제 매수 가능 예산, 전국 실거래가와 2026~2027 분양·청약 예정 단지, 단지별 이야기 커뮤니티를 한 지도에서. 취득세·중도금·잔금까지 계산.">
+<meta property="og:title" content="HomeFit · 내 연봉·현금으로 찾는 내집마련 실거래·분양 지도">
+<meta property="og:description" content="2026년 12월 대출규제로 역산한 내 예산, 취득세·복비 포함 총 필요 현금, 전국 실거래 지도와 분양예정 레이더·단지 이야기.">
+<title>HomeFit · 내 연봉·현금으로 찾는 내집마련 실거래·분양 지도</title>
 
 <link rel="icon" type="image/png" sizes="64x64" href="{{ url_for('static', filename='favicon.png') }}">
 <link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icon-192.png') }}">
@@ -49,6 +49,13 @@
 
   <div class="fbar">
     <div class="fbar-inner">
+      <div class="seg view-seg" role="tablist" aria-label="보기 전환">
+        <button class="view-btn active" data-view="live" role="tab" aria-selected="true">실거래</button>
+        <button class="view-btn" data-view="presale" role="tab" aria-selected="false">분양예정</button>
+      </div>
+
+      <span class="fdiv" aria-hidden="true"></span>
+
       <div class="search-pill">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
           <circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4.5 4.5"></path>
@@ -97,6 +104,13 @@
       </div>
 
       <div class="fbar-spacer"></div>
+
+      <button class="stories-btn" id="storiesBtn" aria-haspopup="dialog" aria-controls="storyModal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 14.5a2.5 2.5 0 01-2.5 2.5H8l-4 3.2V6.5A2.5 2.5 0 016.5 4h11A2.5 2.5 0 0120 6.5z"></path>
+        </svg>
+        동네 이야기<b id="storyTotal">0</b>
+      </button>
 
       <div class="sort-wrap">
         <select class="sort-select" id="sortSelect" aria-label="정렬">
@@ -185,12 +199,13 @@
       </div>
 
       <div class="legend" id="legend">
-        <div class="legend-title">예산 판정</div>
-        <div class="legend-row"><span class="legend-dot" style="background:#F37021"></span>매수 / 갭투자 가능</div>
-        <div class="legend-row"><span class="legend-dot" style="background:#D97706"></span>+1억 이내</div>
-        <div class="legend-row"><span class="legend-dot" style="background:#A3ADBA"></span>예산 초과</div>
-        <div class="legend-row"><span class="legend-dot" style="background:#DC2626"></span>토허제 (갭투자 불가)</div>
+        <div class="legend-title lr-budget">예산 판정</div>
+        <div class="legend-row lr-budget"><span class="legend-dot" style="background:#F37021"></span>매수 / 갭투자 가능</div>
+        <div class="legend-row lr-budget"><span class="legend-dot" style="background:#D97706"></span>+1억 이내</div>
+        <div class="legend-row lr-budget"><span class="legend-dot" style="background:#A3ADBA"></span>예산 초과</div>
+        <div class="legend-row lr-budget"><span class="legend-dot" style="background:#DC2626"></span>토허제 (갭투자 불가)</div>
         <div class="legend-sep"></div>
+        <div class="legend-row ps-legend" hidden><span class="legend-dot" style="background:#7C3AED"></span>분양·청약 예정</div>
         <div class="legend-row"><span class="legend-area" style="border-color:#DC2626;background:rgba(220,38,38,.10)"></span>토허제 · 투기과열</div>
         <div class="legend-row"><span class="legend-area" style="border-color:#D97706;background:rgba(217,119,6,.08)"></span>규제지역</div>
       </div>
@@ -202,6 +217,13 @@
       <button class="map-toggle" id="mapToggle" aria-label="지도 크게 보기">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"></path></svg>
         <span id="mapToggleText">지도 크게</span>
+      </button>
+
+      <button class="story-fab" id="storiesFab" aria-haspopup="dialog" aria-controls="storyModal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20 14.5a2.5 2.5 0 01-2.5 2.5H8l-4 3.2V6.5A2.5 2.5 0 016.5 4h11A2.5 2.5 0 0120 6.5z"></path>
+        </svg>
+        이야기<b id="storyFabCount">0</b>
       </button>
     </section>
 
@@ -216,6 +238,21 @@
       </div>
 
       <div class="side-scroll" id="sideScroll">
+        <section class="psbox" id="presaleBox" aria-label="분양 예정 요약" hidden>
+          <div class="psbox-top">
+            <div>
+              <div class="psbox-k"><span class="ps-dot" aria-hidden="true"></span>2026.12~2027 상반기 분양·청약</div>
+              <div class="psbox-v mono" id="psBoxValue">—</div>
+              <div class="psbox-sub" id="psBoxSub">분양가 공개 단지 기준</div>
+            </div>
+            <div class="psbox-r">
+              <div class="psbox-stat"><b id="psCount">0</b><span>분양 예정</span></div>
+              <div class="psbox-pct" id="psOk">계약금 가능 0곳</div>
+            </div>
+          </div>
+          <div class="psbox-tags" id="psBoxTags"></div>
+        </section>
+
         <section class="buybox" id="buyBox" aria-label="내 예산과 가격 분포">
           <div class="buybox-top">
             <div class="buybox-l">
@@ -289,6 +326,26 @@
       </button>
     </header>
     <div class="cmp-scroll" id="cmpBody"></div>
+  </div>
+</div>
+
+<div class="modal story-modal" id="storyModal" hidden>
+  <div class="modal-scrim" data-story-close></div>
+  <div class="modal-card story-card" role="dialog" aria-modal="true" aria-label="동네 이야기">
+    <header class="modal-head">
+      <div>
+        <div class="modal-k">단지 이야기</div>
+        <div class="modal-title">동네 이야기</div>
+      </div>
+      <button class="icon-btn" id="storyClose" aria-label="닫기">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+      </button>
+    </header>
+    <div class="story-feed-bar">
+      <div class="story-tags" id="storyFeedTags" role="group" aria-label="태그 필터"></div>
+      <button class="story-refresh" id="storyRefresh">새로고침</button>
+    </div>
+    <div class="story-feed" id="storyFeed"></div>
   </div>
 </div>
 

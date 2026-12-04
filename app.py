@@ -10,10 +10,15 @@ import json
 import math
 import os
 import random
+import re
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
 
 from flask import Flask, jsonify, render_template, request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+KST = timezone(timedelta(hours=9))
 
 app = Flask(__name__)
 
@@ -110,6 +115,181 @@ COMPLEXES = [
     {"id": "chuncheon-central", "name": "춘천 센트럴타워 푸르지오", "region": "강원", "district": "춘천시", "dong": "온의동", "zone": "gangwon_jeju", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 37.8686, "lng": 127.7176, "year": 2022, "units": 1175, "station": "남춘천역 5분", "p84": 68000, "p59": 51000, "jeonse_ratio": 67, "trade_date": "2026.10", "note": "강원권 대표 대단지"},
     {"id": "jeju-nohyeong", "name": "노형 해모로루엔", "region": "제주", "district": "제주시", "dong": "노형동", "zone": "gangwon_jeju", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 33.4858, "lng": 126.4754, "year": 2020, "units": 418, "station": "노형오거리 인접", "p84": 64000, "p59": 49000, "jeonse_ratio": 65, "trade_date": "2026.10", "note": "제주권 대표 단지"},
 ]
+
+
+# ── 전국 분양·청약 예정 (2026년 12월 ~ 2027년 상반기) ──────────────
+# 청약홈 입주자모집공고·지자체 고시·언론 보도로 확인한 실제 단지다.
+# price 는 대표 주택형(보통 전용 84㎡) 공급금액 최고가, 단위 만원.
+# price_kind: '공고' = 입주자모집공고 공급금액, '예상' = 공고 전 추정(price_note 에 근거).
+# pay: 계약금·중도금·잔금 비율(%). 공고에 납부비율이 없으면 일반 관행 10·60·30.
+PRESALE_COMPLEXES = [
+    {
+        "id": "ps-banpo-124", "name": "디에이치 반포124", "region": "서울", "district": "서초구", "dong": "반포동", "zone": "gangnam",
+        "reg_type": "toheo", "reg_label": "토허제·투기과열", "regulated": True, "toheo": True, "metro": True,
+        "lat": 37.5045, "lng": 126.9976, "units": 5007, "general_units": 1801, "area": "전용 84㎡ 1,358세대",
+        "price": 305000, "price_kind": "예상", "price_note": "3.3㎡당 9,000만원 초반 논의 · 84㎡ 30~31억 추산(보도). 12.4 분양가 재심의로 확정 전",
+        "sale_start": None, "sale_label": "분양가 심의 중 · 12월~2027년 초", "award_label": "미정", "stage": "심의중",
+        "move_in": "2032년 예정", "builder": "현대건설", "pay": {"contract": 20, "mid": 60, "balance": 20},
+        "note": "반포주공1단지 1·2·4주구 재건축, 50개 동. 일반분양 1,801가구 중 84㎡가 1,358가구. 분양가상한제 적용.",
+        "source": "청약홈·언론 보도 2026.11.30~12.01",
+    },
+    {
+        "id": "ps-seocho-lotte", "name": "서초 롯데캐슬 아트팰리스", "region": "서울", "district": "서초구", "dong": "서초동", "zone": "gangnam",
+        "reg_type": "toheo", "reg_label": "토허제·투기과열", "regulated": True, "toheo": True, "metro": True,
+        "lat": 37.4823, "lng": 127.0177, "units": 835, "general_units": 146, "area": "전용 35~46㎡",
+        "price": 117340, "price_kind": "공고", "price_note": "전용 46㎡ 최고 11억 7,340만원(35㎡ 8억 8,350만원부터)",
+        "sale_start": "2026-12-14", "sale_label": "12.14 특별공급 · 12.15 1순위 · 12.17 2순위", "award_label": "12.23", "stage": "접수 예정",
+        "move_in": "2027년 2월", "builder": "롯데건설", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "서초동 1448번지. 총 835가구 중 146가구 일반분양, 소형(35~46㎡) 위주. 분양가상한제 적용.",
+        "source": "청약홈 입주자모집공고 2026.12.03",
+    },
+    {
+        "id": "ps-bukseoul-hanulche", "name": "북서울 하늘채 시그니프", "region": "서울", "district": "강북구", "dong": "번동", "zone": "seoul_north",
+        "reg_type": "free", "reg_label": "수도권 비규제", "regulated": False, "toheo": False, "metro": True,
+        "lat": 37.6363, "lng": 127.0369, "units": 1242, "general_units": 658, "area": "전용 50·59·84㎡",
+        "price": 130000, "price_kind": "예상", "price_note": "분양가 미공개. 강북구 84㎡ 실거래(미아 11.8억)와 신축 프리미엄을 감안한 추정",
+        "sale_start": None, "sale_label": "2026년 12월 분양 예정(견본주택 12월 개관)", "award_label": "미정", "stage": "분양예정",
+        "move_in": "미정", "builder": "코오롱글로벌", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "번동 1~5구역 가로주택정비사업. 13개 동 1,242세대 중 658세대 일반분양, 우이천 수변.",
+        "source": "사업주체 안내·보도 2026.11.27~30",
+    },
+    {
+        "id": "ps-byeongjeom", "name": "병점복합타운 주복1블록", "region": "경기", "district": "화성시 병점구", "dong": "병점동", "zone": "gyeonggi",
+        "reg_type": "reg", "reg_label": "규제지역(26.7지정)", "regulated": True, "toheo": False, "metro": True,
+        "lat": 37.2081, "lng": 127.0421, "units": 726, "general_units": 726, "area": "전용 84㎡",
+        "price": 69218, "price_kind": "공고", "price_note": "84㎡ A타입 최고 6억 9,218만원(5억 89만원부터)",
+        "sale_start": "2026-12-07", "sale_label": "12.7~12.10 접수(LH) · 당첨 12.23", "award_label": "12.23", "stage": "접수 예정",
+        "move_in": "미정", "builder": "LH(공공분양)", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "병점복합타운 주복1블록 공공분양 726세대. 분양가상한제 적용, 주변 시세보다 낮은 편.",
+        "source": "청약홈·LH청약플러스 2026.12",
+    },
+    {
+        "id": "ps-yongin-dongil", "name": "용인반도체클러스터 동일하이빌 파크밸리 2단지", "region": "경기", "district": "용인시 처인구", "dong": "원삼면", "zone": "gyeonggi",
+        "reg_type": "free", "reg_label": "수도권 비규제", "regulated": False, "toheo": False, "metro": True,
+        "lat": 37.1666, "lng": 127.3132, "units": 661, "general_units": 661, "area": "전용 84㎡",
+        "price": 56800, "price_kind": "공고", "price_note": "84㎡ A타입 최고 5억 6,800만원(4억 3,200만원부터)",
+        "sale_start": "2026-12-07", "sale_label": "12.7~12.10 접수 · 당첨 12.16", "award_label": "12.16", "stage": "접수 예정",
+        "move_in": "미정", "builder": "동일토건", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "용인 반도체 클러스터 D1-2블록 661세대. 분양가상한제 적용, 주변 시세보다 낮은 편.",
+        "source": "청약홈 입주자모집공고 2026.12",
+    },
+    {
+        "id": "ps-arcmer-dongtan", "name": "아크메르 동탄 99", "region": "경기", "district": "화성시 동탄구", "dong": "반송동", "zone": "gyeonggi",
+        "reg_type": "reg", "reg_label": "규제지역(26.7지정)", "regulated": True, "toheo": False, "metro": True,
+        "lat": 37.2065, "lng": 127.0728, "units": 371, "general_units": 371, "area": "전용 84㎡",
+        "price": 171420, "price_kind": "공고", "price_note": "84㎡ 최고 17억 1,420만원. 사후분양 무순위(계약취소·잔여) 물량",
+        "sale_start": "2026-12-07", "sale_label": "12.7 무순위 접수 · 당첨 12.10", "award_label": "12.10", "stage": "접수 예정",
+        "move_in": "미정", "builder": "KB부동산신탁", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "동탄1 M1-2-2블록 사후분양 단지의 무순위 371세대. 분양가가 주변 시세보다 높은 편.",
+        "source": "청약홈 입주자모집공고 2026.12",
+    },
+    {
+        "id": "ps-guri-galmae", "name": "구리갈매역세권 우미린 더 시그니처", "region": "경기", "district": "구리시", "dong": "갈매동", "zone": "gyeonggi",
+        "reg_type": "reg", "reg_label": "규제지역(26.7지정)", "regulated": True, "toheo": False, "metro": True,
+        "lat": 37.6314, "lng": 127.1178, "units": 734, "general_units": 734, "area": "전용 59·84㎡",
+        "price": 105000, "price_kind": "예상", "price_note": "분양가 미공개. 구리 84㎡ 실거래(인창 e편한세상 10.37억)와 갈매 신축 수준을 감안한 추정",
+        "sale_start": None, "sale_label": "2026년 12월 분양 예정", "award_label": "미정", "stage": "분양예정",
+        "move_in": "미정", "builder": "우미건설", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "갈매역세권 공공주택지구 734세대. 구리시는 2026.7 투기과열지구로 편입됐다.",
+        "source": "사업주체·현장 공개자료 2026.12.01",
+    },
+    {
+        "id": "ps-songdo-daegwang", "name": "송도 대광로제비앙 모아엘가", "region": "인천", "district": "연수구", "dong": "송도동", "zone": "gyeonggi",
+        "reg_type": "free", "reg_label": "수도권 비규제", "regulated": False, "toheo": False, "metro": True,
+        "lat": 37.3911, "lng": 126.6521, "units": 592, "general_units": 592, "area": "전용 84㎡",
+        "price": 89000, "price_kind": "공고", "price_note": "84㎡ A타입 8억 9,000만원(주변 시세보다 높은 편)",
+        "sale_start": "2026-12-07", "sale_label": "12.7~12.9 접수 · 당첨 12.15", "award_label": "12.15", "stage": "접수 예정",
+        "move_in": "미정", "builder": "대광건영·모아건설", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "송도 592세대. 분양가상한제 미적용 민영주택.",
+        "source": "청약홈 입주자모집공고 2026.12",
+    },
+    {
+        "id": "ps-sejong-l6", "name": "세종스마트시티 엘 수자인 L6블록", "region": "세종", "district": "세종시", "dong": "나성동", "zone": "local",
+        "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False,
+        "lat": 36.4891, "lng": 127.2640, "units": 818, "general_units": 818, "area": "전용 84㎡",
+        "price": 68060, "price_kind": "공고", "price_note": "84㎡ 최고 6억 8,060만원. L6·L7·L8·L11블록 합계 2,191세대",
+        "sale_start": "2026-12-07", "sale_label": "12.7 특별공급 · 12.8 1순위 · 당첨 12.16", "award_label": "12.16", "stage": "접수 예정",
+        "move_in": "미정", "builder": "비에스한양", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "행정중심복합도시 5-1생활권 L6블록(꽃나루마을 16단지). 분양가상한제 적용.",
+        "source": "청약홈 입주자모집공고 2026.12",
+    },
+    {
+        "id": "ps-ilgwang-thes", "name": "일광 THE S", "region": "부산", "district": "기장군", "dong": "일광읍", "zone": "local",
+        "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False,
+        "lat": 35.2753, "lng": 129.2416, "units": 1968, "general_units": 1443, "area": "전용 84㎡ 656세대",
+        "price": 97000, "price_kind": "공고", "price_note": "84㎡ 8억 5,500만~9억 7,000만원(층별). 103㎡ 11.4억~12.9억",
+        "sale_start": "2026-12-07", "sale_label": "12.7 특별공급 · 12.8 1순위 · 12.9 2순위", "award_label": "12.15", "stage": "접수 예정",
+        "move_in": "2029년 7월", "builder": "동일스위트", "pay": {"contract": 5, "mid": 60, "balance": 35},
+        "note": "기장군 일광읍 이천리 345-1, 지하 2층~지상 48층 8개 동 1,968세대. 일반공급 1,443세대. 비규제 민간택지, 전매제한 6개월.",
+        "source": "청약홈 입주자모집공고 2026.11.27",
+    },
+    {
+        "id": "ps-busan-myeongji", "name": "부산명지 A-5BL 공동주택", "region": "부산", "district": "강서구", "dong": "명지동", "zone": "local",
+        "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False,
+        "lat": 35.1070, "lng": 128.9139, "units": 1305, "general_units": 1305, "area": "전용 59·84㎡",
+        "price": 78000, "price_kind": "예상", "price_note": "분양가 미공개. 명지국제신도시 신축 84㎡ 시세를 감안한 추정",
+        "sale_start": None, "sale_label": "2026년 12월 분양 예정", "award_label": "미정", "stage": "분양예정",
+        "move_in": "미정", "builder": "미정", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "명지국제신도시 A-5BL 1,305세대.",
+        "source": "현장 공개자료 2026.12.01",
+    },
+    {
+        "id": "ps-daegu-d1", "name": "대광로제비앙 D1 공동주택", "region": "대구", "district": "북구", "dong": "", "zone": "local",
+        "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False,
+        "lat": 35.8857, "lng": 128.5828, "units": 1077, "general_units": 1077, "area": "전용 59·84㎡",
+        "price": 60000, "price_kind": "예상", "price_note": "분양가 미공개. 대구 북구 84㎡ 시세(5억대)를 감안한 추정",
+        "sale_start": None, "sale_label": "2026년 12월 분양 예정", "award_label": "미정", "stage": "분양예정",
+        "move_in": "미정", "builder": "대광건영", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "대구 북구 12개 동 1,077세대.",
+        "source": "현장 공개자료 2026.12.01",
+    },
+    {
+        "id": "ps-daejeon-trisen", "name": "트리센 자이 더샵 힐스테이트", "region": "대전", "district": "서구", "dong": "변동", "zone": "local",
+        "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False,
+        "lat": 36.3258, "lng": 127.3868, "units": 3404, "general_units": 2334, "area": "전용 49~101㎡",
+        "price": 52436, "price_kind": "예상", "price_note": "보도 예상 3.3㎡당 2,060만원 기준 84㎡ 약 5억 2,436만원. 공고 전 추정",
+        "sale_start": None, "sale_label": "2027년 2월 일반분양 오픈 예정", "award_label": "미정", "stage": "분양예정",
+        "move_in": "2030년 목표", "builder": "GS건설·현대건설·포스코이앤씨", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "도마·변동3구역 재개발, 지하 2층~지상 38층 22개 동 3,404세대(분양 3,167·임대 237). 일반분양 2,334세대.",
+        "source": "사업주체 공식 안내·보도 2026.11.29",
+    },
+    {
+        "id": "ps-gwangju-adellium", "name": "무등산 한국아델리움 더힐", "region": "광주", "district": "동구", "dong": "산수동", "zone": "local",
+        "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False,
+        "lat": 35.1569, "lng": 126.9354, "units": 454, "general_units": 103, "area": "전용 59·84㎡",
+        "price": 65000, "price_kind": "예상", "price_note": "분양가 미공개. 광주 동구 신축 84㎡ 시세를 감안한 추정",
+        "sale_start": None, "sale_label": "2026년 12월 분양 진행", "award_label": "미정", "stage": "분양중",
+        "move_in": "미정", "builder": "한국건설", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "광주 동구 454세대 중 일반분양 103세대.",
+        "source": "현장 공개자료 2026.12.04",
+    },
+    {
+        "id": "ps-ulsan-park", "name": "울산 더파크 비스타동원", "region": "울산", "district": "북구", "dong": "", "zone": "local",
+        "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False,
+        "lat": 35.5827, "lng": 129.3611, "units": 998, "general_units": 998, "area": "전용 59·84㎡",
+        "price": 70000, "price_kind": "예상", "price_note": "분양가 미공개. 울산 북구 84㎡ 시세를 감안한 추정",
+        "sale_start": None, "sale_label": "2026년 12월 분양 예정", "award_label": "미정", "stage": "분양예정",
+        "move_in": "미정", "builder": "동원건설산업", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "울산 북구 998세대.",
+        "source": "현장 공개자료 2026.12.01",
+    },
+    {
+        "id": "ps-commoners-jongam", "name": "커먼즈종암", "region": "서울", "district": "성북구", "dong": "종암동", "zone": "seoul_mid",
+        "reg_type": "free", "reg_label": "수도권 비규제", "regulated": False, "toheo": False, "metro": True,
+        "lat": 37.5990, "lng": 127.0352, "units": 130, "general_units": 100, "area": "전용 59·84㎡",
+        "price": 145000, "price_kind": "예상", "price_note": "분양가 미공개. 성북구 84㎡ 실거래(길음 13.5억)를 감안한 추정",
+        "sale_start": None, "sale_label": "2027년 상반기(5월 추정)", "award_label": "미정", "stage": "분양예정",
+        "move_in": "미정", "builder": "미정", "pay": {"contract": 10, "mid": 60, "balance": 30},
+        "note": "종암동 개운산마을 가로주택정비사업, 지하 3층~지상 20층 130가구 중 100세대 일반분양.",
+        "source": "정비사업 공개자료 2026.11.12",
+    },
+]
+
+PRESALE_IDS = {c["id"] for c in PRESALE_COMPLEXES}
+
+
+for _p in PRESALE_COMPLEXES:
+    _p.setdefault("pay", {"contract": 10, "mid": 60, "balance": 30})
 
 
 # ── 12개월 가격 흐름 (한국부동산원 2026.11 4주 주간 아파트가격지수 모멘텀 기반 추정) ──
@@ -325,6 +505,401 @@ def solve_budget_for_scope(
         "bottleneck": best_bottleneck,
     }
 
+def presale_plan(
+    price_man: float,
+    income_man: float,
+    cash_man: float,
+    existing_debt_man: float,
+    buyer_type: str,
+    rate_type: str,
+    base_rate_pct: float,
+    years: int,
+    is_metro: bool,
+    is_regulated: bool,
+    contract_rate: float,
+    mid_rate: float = 0.60,
+) -> dict:
+    """분양 계약금·중도금·입주 잔금 자금계획. 단위 만원.
+
+    - 계약금은 자기자금(분양가의 5~20%).
+    - 중도금은 집단대출(분양가의 60% 한도, 이자후불제) 전제로 계산하고
+      개인별 신용·보증 심사로 한도가 줄 수 있음을 함께 표기한다.
+    - 잔금·취득세는 입주 시 주담대(DSR 40% · LTV · 상한)로 조달한다.
+    """
+    if is_metro or is_regulated:
+        stress_base = 3.0
+        ratio = {"periodic5": 0.4, "mixed5": 0.8, "variable": 1.0}.get(rate_type, 0.4)
+    else:
+        stress_base = 0.75
+        ratio = {"periodic5": 0.3, "mixed5": 0.6, "variable": 1.0}.get(rate_type, 0.3)
+    dsr_rate = base_rate_pct + stress_base * ratio
+
+    if buyer_type == "newborn":
+        ltv = 0.70 if (is_metro or is_regulated) else 0.80
+        annual_limit = max(0.0, income_man * 0.60 - existing_debt_man)
+        dsr_loan = max_loan_from_annual_limit(annual_limit, base_rate_pct, years)
+        abs_cap = 40000.0
+        bottleneck = "신생아특례 4억 상한"
+    else:
+        if is_regulated:
+            ltv = 0.70 if buyer_type == "first" else 0.40
+        else:
+            ltv = 0.70 if is_metro else (0.80 if buyer_type == "first" else 0.70)
+        annual_limit = max(0.0, income_man * 0.40 - existing_debt_man)
+        dsr_loan = max_loan_from_annual_limit(annual_limit, dsr_rate, years)
+        if is_metro or is_regulated:
+            if price_man <= 150000:
+                abs_cap = 60000.0
+            elif price_man <= 250000:
+                abs_cap = 40000.0
+            else:
+                abs_cap = 20000.0
+            bottleneck = f"수도권 주담대 {int(abs_cap / 10000)}억 상한"
+        else:
+            abs_cap = float("inf")
+            bottleneck = "지방 비규제 · 상한 없음"
+
+    ltv_cap = price_man * ltv
+    balance_cap = min(dsr_loan, ltv_cap, abs_cap)
+    if balance_cap == ltv_cap:
+        bottleneck = f"LTV {int(ltv * 100)}% 한도"
+    elif balance_cap == dsr_loan:
+        bottleneck = f"스트레스 DSR 40% (심사 {dsr_rate:.2f}%)"
+
+    contract = price_man * contract_rate
+    mid = price_man * mid_rate
+    balance = max(0.0, price_man - contract - mid)
+    credits = closing_costs(price_man, buyer_type == "first")
+    closing = credits["closing"]
+
+    balance_need = balance + closing
+    mid_loan = mid  # 집단대출 60% 전제
+    cash_after_contract = cash_man - contract
+    balance_short = max(0.0, balance_need - balance_cap - cash_after_contract)
+    contract_ok = cash_man >= contract
+    feasible = contract_ok and balance_short <= 1
+
+    return {
+        "price": round(price_man),
+        "contract_rate": round(contract_rate * 100, 1),
+        "contract": round(contract),
+        "mid": round(mid),
+        "mid_loan": round(mid_loan),
+        "balance": round(balance),
+        "closing": round(closing),
+        "closing_rate": credits["closing_rate"],
+        "balance_cap": round(balance_cap),
+        "balance_need": round(balance_need),
+        "balance_short": round(balance_short),
+        "cash_after_contract": round(cash_after_contract),
+        "contract_ok": bool(contract_ok),
+        "feasible": bool(feasible),
+        "monthly": round(monthly_payment(min(balance_cap, balance_need), base_rate_pct, years)),
+        "dsr_rate": round(dsr_rate, 2),
+        "ltv_pct": int(ltv * 100),
+        "bottleneck": bottleneck,
+        "equity_total": round(contract + max(0.0, balance_need - balance_cap)),
+    }
+
+
+# ── 단지 이야기 커뮤니티 (SQLite) ──────────────────────────────
+STORY_TAGS = ["실거주", "관심", "분양", "학군·교통"]
+DEFAULT_NICK = "익명 예비매수자"
+
+_db_lock = threading.Lock()
+_db_ready = False
+
+
+def db_file() -> str:
+    """영속 파일이 없으면 /tmp 로 대체 (Render 무료 플랜은 휘발성)."""
+    preferred = os.environ.get("HOMEFIT_DB") or os.path.join(BASE_DIR, "homefit.db")
+    for path in (preferred, "/tmp/homefit.db"):
+        try:
+            parent = os.path.dirname(path) or "."
+            os.makedirs(parent, exist_ok=True)
+            conn = sqlite3.connect(path, timeout=5)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS community_posts ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, complex_id TEXT NOT NULL, "
+                "nickname TEXT NOT NULL, tag TEXT NOT NULL, body TEXT NOT NULL, "
+                "likes INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, "
+                "is_seed INTEGER NOT NULL DEFAULT 0)"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS story_likes ("
+                "post_id INTEGER NOT NULL, client_id TEXT NOT NULL, created_at TEXT NOT NULL, "
+                "PRIMARY KEY (post_id, client_id))"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_posts_complex ON community_posts(complex_id, id DESC)"
+            )
+            conn.commit()
+            conn.close()
+            return path
+        except Exception:
+            continue
+    raise RuntimeError("community db unavailable")
+
+
+def db_connect():
+    conn = sqlite3.connect(db_file(), timeout=10)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+SEED_STORIES = [
+    ("seocho-onebailey", "관심", "반포 생활권이라 학원·병원·백화점이 도보권입니다. 다만 84㎡ 실거래가 60억대라 실수요로 보기엔 부담이 큽니다.", 7),
+    ("seocho-onebailey", "학군·교통", "신반포역 2분, 9호선 급행이 있어 강남 업무지구 출퇴근은 편합니다. 단지 앞 도로 정체는 감안하셔야 합니다.", 4),
+    ("songpa-els", "실거주", "잠실새내역 1분이라 2호선·8호선 더블역세권입니다. 84㎡ 전세가율이 36%로 낮아 실거주 수요가 많은 편입니다.", 9),
+    ("mapo-maraepu", "관심", "애오개역 3분 거리, 마포 도심 접근성이 좋습니다. 3단지 84㎡가 최근 25억 신고가를 기록했습니다.", 5),
+    ("gangnam-mido2", "학군·교통", "대치동 학군과 대치역 3분. 준공 1983년이라 재건축 진행 상황을 함께 보셔야 합니다.", 6),
+    ("nowon-sanggye", "실거주", "노원역 3분, 상계주공은 84㎡ 8억대에 전세가율 68%로 실수요자 진입이 쉬운 편입니다. 노후 단지라 수선비를 보세요.", 8),
+    ("incheon-songdo", "관심", "인천대입구역 5분, 송도 국제학교·컨벤션 인접입니다. 다만 최근 실거래가 15.5억으로 송도 안에서도 높은 편입니다.", 3),
+    ("busan-trump", "관심", "센텀시티역 3분, 해운대 생활권입니다. 84㎡ 14억대로 지방 광역시 가운데 상단 수준입니다.", 2),
+    ("ps-ilgwang-thes", "분양", "84㎡ 8.5억~9.7억으로 층별 차이가 큽니다. 103·111㎡가 전체 3분의 2라 대형 비중이 높은 단지입니다.", 11),
+    ("ps-ilgwang-thes", "학군·교통", "일광읍 이천리라 동해선 일광역 접근은 가능하지만 도보권은 아닙니다. 차량 이동을 전제로 보시는 편이 낫습니다.", 6),
+    ("ps-songdo-daegwang", "분양", "송도 592세대, 84㎡ 8.9억은 주변 시세보다 높게 나왔습니다. 청약 전 인근 실거래와 비교해 보세요.", 5),
+    ("ps-byeongjeom", "분양", "병점복합타운 공공분양 726세대, 분양가상한제라 주변보다 낮습니다. LH 청약플러스에서 접수합니다.", 8),
+    ("ps-banpo-124", "분양", "일반분양 1,801가구 중 84㎡가 1,358가구입니다. 분양가 심의 결과에 따라 청약 일정이 정해집니다.", 14),
+    ("ps-sejong-l6", "관심", "행복도시 5-1생활권은 나성동 생활권과 가깝습니다. L6·L7·L8·L11 총 2,191세대가 같은 달 청약합니다.", 3),
+    ("ps-daejeon-trisen", "분양", "3,404세대 중 일반분양 2,334세대, 22개 동입니다. 2027년 2월 오픈 예정이고 입주는 2030년 목표입니다.", 4),
+    ("general", "관심", "청약은 1순위 접수일이 가장 중요합니다. 청약홈 공고문에서 특별공급·1순위 접수일과 예치금 기준을 먼저 확인하세요.", 10),
+    ("general", "학군·교통", "분양가상한제 단지는 전매제한과 실거주 의무가 붙습니다. 계약 전에 입주자모집공고의 전매·거주 조건을 확인하세요.", 7),
+]
+
+
+def seed_stories() -> None:
+    try:
+        conn = db_connect()
+        cur = conn.execute("SELECT COUNT(*) AS n FROM community_posts")
+        if cur.fetchone()["n"]:
+            conn.close()
+            return
+        now = datetime.now(timezone.utc)
+        rows = []
+        for i, (cid, tag, body, likes) in enumerate(SEED_STORIES):
+            created = (now - timedelta(hours=3 + i * 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            rows.append((cid, "HomeFit 안내", tag, body, likes, created, 1))
+        conn.executemany(
+            "INSERT INTO community_posts (complex_id, nickname, tag, body, likes, created_at, is_seed) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def init_community() -> None:
+    global _db_ready
+    with _db_lock:
+        if _db_ready:
+            return
+        db_file()
+        seed_stories()
+        _db_ready = True
+
+
+@app.before_request
+def _ensure_community():
+    if not _db_ready:
+        try:
+            init_community()
+        except Exception:
+            pass
+
+
+def known_complex(cid: str) -> bool:
+    return cid == "general" or cid in PRESALE_IDS or any(c["id"] == cid for c in COMPLEXES)
+
+
+def complex_name(cid: str) -> str:
+    if cid == "general":
+        return "동네 이야기"
+    for c in PRESALE_COMPLEXES:
+        if c["id"] == cid:
+            return c["name"]
+    for c in COMPLEXES:
+        if c["id"] == cid:
+            return c["name"]
+    return "단지"
+
+
+def story_row(row, client_id: str = "") -> dict:
+    return {
+        "id": row["id"],
+        "complex_id": row["complex_id"],
+        "complex_name": complex_name(row["complex_id"]),
+        "nickname": row["nickname"],
+        "tag": row["tag"],
+        "body": row["body"],
+        "likes": row["likes"],
+        "created_at": row["created_at"],
+        "seed": bool(row["is_seed"]),
+        "liked": bool(row["liked"]) if "liked" in row.keys() else False,
+    }
+
+
+STORY_SELECT = (
+    "SELECT p.*, EXISTS(SELECT 1 FROM story_likes l WHERE l.post_id = p.id AND l.client_id = ?) AS liked "
+    "FROM community_posts p "
+)
+
+
+@app.get("/api/stories")
+def get_stories():
+    cid = (request.args.get("complex_id") or "").strip()
+    tag = (request.args.get("tag") or "").strip()
+    client_id = (request.args.get("client_id") or "")[:64]
+    try:
+        limit = max(1, min(60, int(request.args.get("limit", 30))))
+    except ValueError:
+        limit = 30
+    try:
+        offset = max(0, int(request.args.get("offset", 0)))
+    except ValueError:
+        offset = 0
+
+    where, params = [], []
+    if cid:
+        where.append("p.complex_id = ?")
+        params.append(cid)
+    if tag and tag in STORY_TAGS:
+        where.append("p.tag = ?")
+        params.append(tag)
+    clause = (" WHERE " + " AND ".join(where)) if where else ""
+
+    try:
+        conn = db_connect()
+        total = conn.execute(
+            "SELECT COUNT(*) AS n FROM community_posts p" + clause, params
+        ).fetchone()["n"]
+        rows = conn.execute(
+            STORY_SELECT + clause + " ORDER BY p.id DESC LIMIT ? OFFSET ?",
+            [client_id, *params, limit, offset],
+        ).fetchall()
+        counts = {}
+        for r in conn.execute(
+            "SELECT complex_id, COUNT(*) AS n FROM community_posts GROUP BY complex_id"
+        ).fetchall():
+            counts[r["complex_id"]] = r["n"]
+        conn.close()
+    except Exception as exc:  # pragma: no cover
+        return jsonify(ok=False, error="db", message=str(exc)), 503
+
+    return jsonify(ok=True, total=total, counts=counts, tags=STORY_TAGS,
+                   stories=[story_row(r, client_id) for r in rows])
+
+
+@app.post("/api/stories")
+def create_story():
+    body = request.get_json(silent=True) or {}
+    cid = str(body.get("complex_id") or "general").strip()
+    if not known_complex(cid):
+        return jsonify(ok=False, error="unknown_complex"), 400
+    text = re.sub(r"\s+", " ", str(body.get("body") or "")).strip()
+    if len(text) < 2:
+        return jsonify(ok=False, error="too_short", message="두 글자 이상 적어 주세요."), 400
+    if len(text) > 400:
+        return jsonify(ok=False, error="too_long", message="400자까지만 쓸 수 있어요."), 400
+    tag = str(body.get("tag") or "관심").strip()
+    if tag not in STORY_TAGS:
+        tag = "관심"
+    nick = re.sub(r"\s+", " ", str(body.get("nickname") or "")).strip()[:20] or DEFAULT_NICK
+    client_id = str(body.get("client_id") or "")[:64] or "anon"
+
+    try:
+        conn = db_connect()
+        recent = conn.execute(
+            "SELECT COUNT(*) AS n FROM community_posts WHERE created_at >= ? AND nickname = ?",
+            ((datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"), nick),
+        ).fetchone()["n"]
+        if recent >= 8:
+            conn.close()
+            return jsonify(ok=False, error="rate_limited", message="잠시 뒤에 다시 써 주세요."), 429
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cur = conn.execute(
+            "INSERT INTO community_posts (complex_id, nickname, tag, body, likes, created_at, is_seed) "
+            "VALUES (?, ?, ?, ?, 0, ?, 0)",
+            (cid, nick, tag, text, now),
+        )
+        post_id = cur.lastrowid
+        conn.commit()
+        row = conn.execute(STORY_SELECT + " WHERE p.id = ?", [client_id, post_id]).fetchone()
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM community_posts WHERE complex_id = ?", (cid,)
+        ).fetchone()["n"]
+        conn.close()
+    except Exception as exc:  # pragma: no cover
+        return jsonify(ok=False, error="db", message=str(exc)), 503
+
+    return jsonify(ok=True, story=story_row(row, client_id), count=count), 201
+
+
+@app.post("/api/stories/<int:post_id>/like")
+def like_story(post_id: int):
+    body = request.get_json(silent=True) or {}
+    client_id = str(body.get("client_id") or "")[:64]
+    if not client_id:
+        return jsonify(ok=False, error="client_id_required"), 400
+    try:
+        conn = db_connect()
+        row = conn.execute("SELECT id FROM community_posts WHERE id = ?", (post_id,)).fetchone()
+        if not row:
+            conn.close()
+            return jsonify(ok=False, error="not_found"), 404
+        already = conn.execute(
+            "SELECT 1 FROM story_likes WHERE post_id = ? AND client_id = ?", (post_id, client_id)
+        ).fetchone()
+        if not already:
+            conn.execute(
+                "INSERT INTO story_likes (post_id, client_id, created_at) VALUES (?, ?, ?)",
+                (post_id, client_id, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
+            )
+            conn.execute("UPDATE community_posts SET likes = likes + 1 WHERE id = ?", (post_id,))
+            conn.commit()
+        likes = conn.execute(
+            "SELECT likes FROM community_posts WHERE id = ?", (post_id,)
+        ).fetchone()["likes"]
+        conn.close()
+    except Exception as exc:  # pragma: no cover
+        return jsonify(ok=False, error="db", message=str(exc)), 503
+
+    return jsonify(ok=True, id=post_id, likes=likes, liked=True, counted=not bool(already))
+
+
+@app.post("/api/presale-plan")
+def presale_plan_api():
+    body = request.get_json(silent=True) or {}
+    income = float(body.get("income", 8000))
+    cash = float(body.get("cash", 30000))
+    existing_debt = float(body.get("existing_debt", 0))
+    buyer_type = body.get("buyer_type", "first")
+    rate_type = body.get("rate_type", "periodic5")
+    base_rate = float(body.get("base_rate", 4.2))
+    years = int(body.get("years", 30))
+    default_contract = body.get("contract_rate")
+
+    plans = {}
+    for item in body.get("items", []):
+        cid = item.get("id")
+        try:
+            price = float(item.get("price") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not cid or price <= 0:
+            continue
+        rate = item.get("contract_rate")
+        rate = float(rate) if rate not in (None, "") else (float(default_contract) if default_contract else 0.10)
+        rate = min(0.30, max(0.05, rate))
+        plans[cid] = presale_plan(
+            price, income, cash, existing_debt, buyer_type, rate_type,
+            base_rate, years, bool(item.get("metro")), bool(item.get("regulated")), rate,
+        )
+    return jsonify(ok=True, plans=plans)
+
+
 @app.get("/")
 def index():
     return render_template("index.html")
@@ -350,9 +925,24 @@ def service_worker():
 def load():
     with open(os.path.join(BASE_DIR, "static", "regions.json"), encoding="utf-8") as fp:
         regions = json.load(fp)
+    try:
+        init_community()
+        conn = db_connect()
+        story_counts = {
+            r["complex_id"]: r["n"]
+            for r in conn.execute(
+                "SELECT complex_id, COUNT(*) AS n FROM community_posts GROUP BY complex_id"
+            ).fetchall()
+        }
+        conn.close()
+    except Exception:
+        story_counts = {}
     return jsonify(
         policy=POLICY_INFO,
         complexes=COMPLEXES,
+        presales=PRESALE_COMPLEXES,
+        story_counts=story_counts,
+        story_tags=STORY_TAGS,
         regions=regions,
         zones=ZONES,
     )
@@ -398,7 +988,15 @@ def costs():
 
 @app.get("/healthz")
 def healthz():
-    return jsonify(ok=True, complexes=len(COMPLEXES), zones=len(ZONES), cache="homefit-v3")
+    try:
+        init_community()
+        conn = db_connect()
+        stories = conn.execute("SELECT COUNT(*) AS n FROM community_posts").fetchone()["n"]
+        conn.close()
+    except Exception:
+        stories = -1
+    return jsonify(ok=True, complexes=len(COMPLEXES), presales=len(PRESALE_COMPLEXES),
+                   stories=stories, zones=len(ZONES), cache="homefit-v4")
 
 
 if __name__ == "__main__":

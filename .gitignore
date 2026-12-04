@@ -6,3 +6,5 @@ venv/
 .DS_Store
 *.log
 tests/__pycache__/
+homefit.db
+*.db-journal
