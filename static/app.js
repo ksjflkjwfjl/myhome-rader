@@ -2145,9 +2145,9 @@
   const DEFAULT_NICK = "익명 예비매수자";
 
   function storyItemHTML(s, opts = {}) {
-    const jump = opts.jump
+    const jump = opts.jump && s.complex_id !== "general"
       ? `<button class="si-jump" data-jump="${s.complex_id}">${esc(s.complex_name)} <span>보기</span></button>`
-      : "";
+      : (s.complex_id === "general" ? `<span class="si-kind">동네 전체</span>` : "");
     return `<article class="story-item${s.seed ? " is-seed" : ""}" data-sid="${s.id}">
       <div class="si-top">
         <span class="si-tag">${esc(s.tag)}</span>
