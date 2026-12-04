@@ -1,10 +1,11 @@
 /* HomeFit service worker — PWA 설치 조건(등록 + fetch 핸들러) 충족용 기본 SW */
-const CACHE = "homefit-v1";
+const CACHE = "homefit-v2";
 const PRECACHE = [
   "/",
   "/static/style.css",
   "/static/app.js",
   "/static/homefit-logo.png",
+  "/static/homefit-splash-white.png",
   "/static/favicon.png",
   "/static/icon-192.png",
   "/static/icon-512.png",
