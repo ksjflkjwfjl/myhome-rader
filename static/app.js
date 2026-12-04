@@ -6,8 +6,22 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const PREFIX = "myhome_radar_v3_";
+  const PREFIX = "myhome_radar_v5_";
+  const LEGACY_PREFIX = "myhome_radar_v3_";
   const MAX_CMP = 3;
+
+  /* 평형 4단계 — 20평대 59㎡ · 30평대 84㎡ · 40평대(전용 100~130㎡) · 50평대·펜트(전용 130㎡+) */
+  const SIZES = {
+    p59: { label: "20평대", area: "59㎡" },
+    p84: { label: "30평대", area: "84㎡" },
+    p114: { label: "40평대", area: "114㎡" },
+    p150: { label: "50평대·펜트", area: "150㎡+" },
+  };
+  const SIZE_KEYS = ["p59", "p84", "p114", "p150"];
+  const priceOf = (c, key) => {
+    const v = c[key];
+    return typeof v === "number" && v > 0 ? v : null;
+  };
 
   const store = {
     get(k, def) {
@@ -26,20 +40,23 @@
     setJson(k, v) { try { localStorage.setItem(PREFIX + k, JSON.stringify(v)); } catch (e) {} },
   };
 
-  const FAVS = new Set(store.json("favs", []));
+  const LEGACY_FAVS = (() => {
+    try { return JSON.parse(localStorage.getItem(LEGACY_PREFIX + "favs") || "[]"); } catch (e) { return []; }
+  })();
+  const FAVS = new Set(store.json("favs", Array.isArray(LEGACY_FAVS) ? LEGACY_FAVS : []));
 
   const state = {
     mode: store.get("mode", "live"),
     view: store.get("view", "live"),
-    income: store.get("income", 8000),
-    cash: store.get("cash", 30000),
+    income: store.get("income", 50000),
+    cash: store.get("cash", 100000),
     existing_debt: 0,
     buyer: store.get("buyer", "first"),
     rateType: store.get("rate", "periodic5"),
     baseRate: store.get("baseRate", 4.2),
     years: store.get("years", 30),
     size: store.get("size", "p84"),
-    zone: store.get("zone", "all"),
+    zone: store.get("zone", "songdo"),
     sort: store.get("sort", "fit"),
     psSort: store.get("psSort", "soon"),
     psContract: store.get("psContract", 0),
@@ -120,7 +137,8 @@
   }
 
   function evalComplex(c) {
-    const price = c[state.size];
+    const price = priceOf(c, state.size);
+    if (price === null) return null;
     const jeonse = Math.round((price * c.jeonse_ratio) / 100);
     const gapNeed = price - jeonse;
     const b = BUDGETS || {
@@ -206,7 +224,8 @@
       case "gangnam": return c.zone === "gangnam";
       case "core": return c.zone === "core";
       case "seoul_mid": return c.zone === "seoul_mid" || c.zone === "seoul_north";
-      case "gyeonggi": return c.zone === "gyeonggi";
+      case "gyeonggi": return c.zone === "gyeonggi" || c.zone === "songdo";
+      case "songdo": return c.zone === "songdo";
       case "local": return c.zone === "local";
       case "gangwon_jeju": return c.zone === "gangwon_jeju";
       default: return true;
@@ -222,7 +241,8 @@
   function filterRows() {
     const q = state.q.trim();
     return DATA.complexes.filter((c) => (
-      zoneMatch(c)
+      priceOf(c, state.size) !== null
+      && zoneMatch(c)
       && matchesQuery(c, q)
       && (!state.noReg || !c.regulated)
       && (!state.noToheo || !c.toheo)
@@ -231,7 +251,7 @@
   }
 
   function scoredList() {
-    const rows = filterRows().map((c) => ({ c, ev: evalComplex(c) }));
+    const rows = filterRows().map((c) => ({ c, ev: evalComplex(c) })).filter((r) => r.ev);
     const order = { ok: 0, near: 1, over: 2, "toheo-no": 3 };
     if (state.sort === "fit") {
       rows.sort((a, b) => (order[a.ev.status] - order[b.ev.status]) || (Math.abs(a.ev.diff) - Math.abs(b.ev.diff)));
@@ -278,7 +298,7 @@
 
   async function loadCosts() {
     if (!DATA.complexes.length) return;
-    const items = DATA.complexes.map((c) => ({ id: c.id, p84: c.p84, p59: c.p59 }));
+    const items = DATA.complexes.map((c) => ({ id: c.id, p150: c.p150, p114: c.p114, p84: c.p84, p59: c.p59 }));
     try {
       const res = await fetch("/api/costs", {
         method: "POST",
@@ -321,7 +341,8 @@
   function localCostsAll() {
     const out = {};
     DATA.complexes.forEach((c) => {
-      out[c.id] = { p84: localClosing(c.p84), p59: localClosing(c.p59) };
+      out[c.id] = {};
+      SIZE_KEYS.forEach((k) => { if (priceOf(c, k)) out[c.id][k] = localClosing(c[k]); });
     });
     return out;
   }
@@ -510,8 +531,8 @@
         <div class="pc-head">
           <h3 class="pc-name">${c.name}</h3>
           <div class="pc-price-wrap">
-            <div class="pc-price mono">${priceLine}</div>
-            <div class="pc-price-k">${state.mode === "gap" && !c.toheo ? "필요 갭" : sizeLabel()}</div>
+            <div class="pc-price mono">${priceLine}${sizeIsEst(c) ? '<span class="pc-est">추정</span>' : ""}</div>
+            <div class="pc-price-k">${state.mode === "gap" && !c.toheo ? "필요 갭" : sizeAreaLabel(c)}</div>
           </div>
         </div>
 
@@ -542,7 +563,9 @@
       </article>`;
   }
 
-  const sizeLabel = () => (state.size === "p84" ? "84㎡" : "59㎡");
+  const sizeLabel = () => SIZES[state.size].label;
+  const sizeAreaLabel = (c) => (c && c["a" + state.size.slice(1)]) || SIZES[state.size].area;
+  const sizeIsEst = (c) => !!c && (c.src === "환산" || !!(c.est && c.est.indexOf(state.size) >= 0));
 
   function renderList() {
     const rows = scoredList();
@@ -560,7 +583,23 @@
     const el = $("aptList");
     CARD_EL.clear();
     if (!rows.length) {
-      el.innerHTML = `<div class="empty"><b>조건에 맞는 단지가 없습니다</b>검색어를 지우거나 권역·필터를 바꿔 보세요.</div>`;
+      el.innerHTML = `<div class="empty">
+        <b>${sizeLabel()} 단지가 여기에 없습니다</b>
+        <p>${SIZES[state.size].area} 실거래가 확인된 단지만 보여 줍니다. 평수를 바꾸거나 지역을 넓혀 보세요.</p>
+        <div class="empty-chips">${["송도", "반포", "잠실", "판교", "분당"].map((t) => `<button data-q="${t}">${t}</button>`).join("")}</div>
+      </div>`;
+      el.querySelectorAll("[data-q]").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.zone = "all";
+          store.set("zone", state.zone);
+          state.q = b.dataset.q;
+          $("searchInput").value = state.q;
+          $("searchClear").hidden = false;
+          renderZoneChips();
+          renderAll();
+          fitZone();
+        });
+      });
       renderMarkers();
       return;
     }
@@ -831,20 +870,33 @@
     });
   }
 
+  function overlapRatio(a, b) {
+    const w = Math.min(a.r, b.r) - Math.max(a.l, b.l);
+    const h = Math.min(a.b, b.b) - Math.max(a.t, b.t);
+    if (w <= 0 || h <= 0) return 0;
+    const area = Math.min((a.r - a.l) * (a.b - a.t), (b.r - b.l) * (b.b - b.t)) || 1;
+    return (w * h) / area;
+  }
+
   function declutter() {
     if (!MAP) return;
     const zoom = MAP.getZoom();
     const rank = { ok: 0, near: 1, over: 2, "toheo-no": 3 };
+    const focused = state.zone !== "all" || !!state.q.trim();
+    /* 확대했거나 권역·검색으로 좁혔을 때는 겹쳐도 거의 그대로 보여 준다 (호갱노노식 밀도) */
+    const limit = zoom >= 12 || focused ? 0.75 : (zoom >= 10 ? 0.45 : 0.3);
     const items = [];
     MARKERS.forEach((marker, id) => {
       const c = marker._c;
       if (!c) return;
       const ev = evalComplex(c);
+      if (!ev) return;
       const p = MAP.latLngToContainerPoint([c.lat, c.lng]);
       const text = state.mode === "gap" ? (c.toheo ? "토허제" : "갭 " + fmtShort(ev.gapNeed)) : fmtShort(ev.price);
+      const compact = MARKERS.size >= 14 && zoom < 15;
       items.push({
         marker, ev, c, x: p.x, y: p.y,
-        w: Math.max(46, text.length * 8.6 + 22),
+        w: Math.max(compact ? 34 : 46, text.length * (compact ? 7 : 8.6) + (compact ? 14 : 22)),
         h: zoom >= 13 ? 44 : 28,
         prio: (state.selected === id || state.hot === id ? -1000 : 0) + rank[ev.status] * 100 + Math.min(99, ev.price / 100000 * 99),
       });
@@ -853,12 +905,14 @@
     const placed = [];
     items.forEach((it) => {
       const box = { l: it.x - it.w / 2, r: it.x + it.w / 2, t: it.y - it.h, b: it.y + 2 };
-      const hit = placed.some((o) => !(box.r < o.l || box.l > o.r || box.b < o.t || box.t > o.b));
       const force = state.selected === it.c.id || state.hot === it.c.id;
+      const hit = placed.some((o) => overlapRatio(box, o) > limit);
       const el = it.marker.getElement();
       if (el) el.classList.toggle("pin--hidden", hit && !force);
       if (!hit || force) placed.push(box);
     });
+    const pane = $("mapPane");
+    if (pane) pane.classList.toggle("pins-compact", MARKERS.size >= 14 && zoom < 15);
   }
 
   function fitZone(animate = true) {
@@ -886,7 +940,7 @@
     MAP.fitBounds(bounds, {
       paddingTopLeft: [isMobile() ? 16 : 64, 84],
       paddingBottomRight: [isMobile() ? 16 : 56, bottomPad],
-      maxZoom: state.zone === "all" ? 8 : 14,
+      maxZoom: state.zone === "all" ? 8 : (state.zone === "songdo" ? 14.5 : 14),
       animate,
     });
   }
@@ -949,6 +1003,21 @@
     </div>`;
   }
 
+  function sizeTableHTML(c) {
+    const rows = SIZE_KEYS.map((k) => {
+      const p = priceOf(c, k);
+      const on = k === state.size;
+      const est = c.src === "환산" || !!(c.est && c.est.indexOf(k) >= 0);
+      const area = c["a" + k.slice(1)] || SIZES[k].area;
+      return `<button class="sz-row${on ? " on" : ""}${p ? "" : " off"}" data-sz="${k}" ${p ? "" : "disabled"}>
+        <span class="sz-k">${SIZES[k].label}</span>
+        <span class="sz-a">${area}</span>
+        <span class="sz-v mono">${p ? fmtEok(p) : "거래 없음"}${p && est ? '<i class="sz-est">추정</i>' : ""}</span>
+      </button>`;
+    }).join("");
+    return `<div class="size-table" role="group" aria-label="평형별 시세">${rows}</div>`;
+  }
+
   function cashCardHTML(c, ev, plan) {
     if (!plan) return "";
     const k = plan.costs;
@@ -988,6 +1057,15 @@
   function openDetail(id, fromList) {
     const c = DATA.complexes.find((x) => x.id === id);
     if (!c) return;
+    if (!priceOf(c, state.size)) {
+      const alt = SIZE_KEYS.find((k) => priceOf(c, k));
+      if (!alt) return;
+      state.size = alt;
+      store.set("size", state.size);
+      renderHeader();
+      renderList();
+      renderMarkers();
+    }
     state.selected = id;
     state.psSelected = null;
     state.detailTab = "info";
@@ -1014,8 +1092,7 @@
   function renderDetail(c, ev) {
     const regCls = c.reg_type === "toheo" ? "b-toheo" : c.reg_type === "reg" ? "b-reg" : "b-free";
     const stCls = ev.status === "ok" ? "b-ok" : ev.status === "near" ? "b-near" : ev.status === "toheo-no" ? "b-toheo" : "b-over";
-    const other = state.size === "p84" ? c.p59 : c.p84;
-    const otherLabel = state.size === "p84" ? "59㎡" : "84㎡";
+    const sizeTable = sizeTableHTML(c);
     const plan = ev.plan || cashPlan(c, ev);
     const fav = FAVS.has(c.id);
     const inCmp = state.compare.includes(c.id);
@@ -1046,7 +1123,6 @@
       <div class="dcell key"><div class="k">전세 끼고 필요 갭</div><div class="v mono">${fmtEok(ev.gapNeed)}</div></div>
       <div class="dcell"><div class="k">추정 전세 (${c.jeonse_ratio}%)</div><div class="v mono">${fmtEok(ev.jeonse)}</div></div>
       <div class="dcell"><div class="k">보유현금 대비</div><div class="v mono">${ev.diff <= 0 ? "여유 " + fmtShort(-ev.diff) : "부족 " + fmtShort(ev.diff)}</div></div>
-      <div class="dcell"><div class="k">${otherLabel} 실거래</div><div class="v mono">${fmtEok(other)}</div></div>
       <div class="dcell"><div class="k">실거주 의무</div><div class="v" style="font-size:13px">${c.toheo ? "2년 (토허제)" : "없음"}</div></div>`
       : `
       <div class="dcell key"><div class="k">${sizeLabel()} 실거래</div><div class="v mono">${fmtEok(ev.price)}</div></div>
@@ -1054,7 +1130,6 @@
       <div class="dcell"><div class="k">추정 전세 (${c.jeonse_ratio}%)</div><div class="v mono">${fmtEok(ev.jeonse)}</div></div>
       <div class="dcell"><div class="k">전세 끼고 갭</div><div class="v mono">${fmtEok(ev.gapNeed)}</div></div>
       <div class="dcell"><div class="k">월 원리금 (${state.years}년 · ${state.baseRate.toFixed(1)}%)</div><div class="v mono">${(plan ? plan.monthly : ev.monthly).toLocaleString("ko-KR")}만</div></div>
-      <div class="dcell"><div class="k">${otherLabel} 실거래</div><div class="v mono">${fmtEok(other)}</div></div>
       <div class="dcell wide"><div class="k">이 지역 예산 한도</div><div class="v mono">${fmtEok(ev.scope.max_price)} <small>${ev.scope.bottleneck}</small></div></div>`;
 
     const lat = c.lat.toFixed(6);
@@ -1088,6 +1163,8 @@
           <span>${bannerText}</span>
         </div>
         ${cashCardHTML(c, ev, plan)}
+        <div class="section-label">평형별 시세 <em>${sizeIsEst(c) ? "환산 포함" : "실거래 기준"}</em></div>
+        ${sizeTable}
         <div class="dgrid">${cells}</div>
         ${trendChart(c)}
         <div class="note"><b>실거래 기록</b> · ${c.note} (${c.trade_date} 신고 기준)</div>
@@ -1113,6 +1190,17 @@
     $("detailClose").addEventListener("click", closeDetail);
     $("detailFav").addEventListener("click", () => toggleFav(c.id));
     $("detailCmp").addEventListener("click", () => toggleCompare(c.id));
+    $("detailPanel").querySelectorAll("[data-sz]").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (!priceOf(c, b.dataset.sz)) return;
+        state.size = b.dataset.sz;
+        store.set("size", state.size);
+        renderHeader();
+        renderList();
+        const ev2 = evalComplex(c);
+        if (ev2) renderDetail(c, ev2);
+      });
+    });
     bindDetailTabs($("detailPanel"), c.id, () => renderDetail(c, evalComplex(c)));
   }
 
@@ -1183,8 +1271,9 @@
     const ids = state.compare;
     const rows = ids.map((id) => {
       const c = DATA.complexes.find((x) => x.id === id);
-      return c ? { c, ev: evalComplex(c), plan: cashPlan(c, evalComplex(c)) } : null;
-    }).filter(Boolean);
+      const ev = c ? evalComplex(c) : null;
+      return c && ev ? { c, ev, plan: cashPlan(c, ev) } : null;
+    }).filter((r) => r && r.ev);
     if (rows.length < 2) return;
 
     const minOf = (fn) => Math.min(...rows.map(fn));
@@ -1366,6 +1455,12 @@
       $("mapModeBadge").querySelector(".k").textContent = state.mode === "gap" ? "갭투자" : "실거주";
     }
     $("condLabel").textContent = `연봉 ${fmtEok(state.income)} · 현금 ${fmtEok(state.cash)}`;
+    if ($("condSummary")) {
+      const b = BUDGETS && BUDGETS.metro_nonreg;
+      $("condSummary").innerHTML = b
+        ? `매수 가능 예산 <b>${fmtShort(b.max_price)}</b> <i>대출 ${fmtShort(b.max_loan)} · 월 ${fmtMan(b.monthly_payment)} · ${b.bottleneck}</i>`
+        : "내 조건으로 예산을 계산하는 중입니다";
+    }
     $("incomeLabel").textContent = fmtEok(state.income);
     $("cashLabel").textContent = fmtEok(state.cash);
     $("rateLabel").textContent = state.baseRate.toFixed(1) + "%";
@@ -1406,6 +1501,10 @@
         fitZone();
       });
     });
+    const act = $("zoneChips").querySelector(".zone-chip.active");
+    if (act) {
+      $("zoneChips").scrollLeft = Math.max(0, act.offsetLeft - $("zoneChips").clientWidth / 2 + act.offsetWidth / 2);
+    }
   }
 
   function closeDetailIfFilteredOut() {
@@ -1426,6 +1525,20 @@
       renderList();
     }
     renderCompareBar();
+    renderHeroStats();
+  }
+
+  function renderHeroStats() {
+    const el = $("stepResultText");
+    if (!el) return;
+    if (state.view === "presale") {
+      el.textContent = `분양 ${filterPresales().length}곳 보기`;
+      return;
+    }
+    const rows = filterRows().map((c) => evalComplex(c)).filter(Boolean);
+    const ok = rows.filter((ev) => ev.status === "ok").length;
+    const budget = state.mode === "gap" ? state.cash : (BUDGETS ? BUDGETS.metro_nonreg.max_price : 0);
+    el.textContent = `예산 ${budget ? fmtShort(budget) : "—"} · ${ok}곳`;
   }
 
   /* ── 이벤트 ────────────────────────────────────────────── */
@@ -1462,6 +1575,32 @@
     $("condBtn").addEventListener("click", (e) => {
       e.stopPropagation();
       setCond(!panel.classList.contains("open"));
+      $("filterPanel").classList.remove("open");
+      $("filterBtn").setAttribute("aria-expanded", "false");
+    });
+
+    const filterPanel = $("filterPanel");
+    $("filterBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = !filterPanel.classList.contains("open");
+      filterPanel.classList.toggle("open", open);
+      $("filterBtn").setAttribute("aria-expanded", open ? "true" : "false");
+      setCond(false);
+    });
+    document.addEventListener("click", (e) => {
+      if (!filterPanel.classList.contains("open")) return;
+      if (filterPanel.contains(e.target) || $("filterBtn").contains(e.target)) return;
+      filterPanel.classList.remove("open");
+      $("filterBtn").setAttribute("aria-expanded", "false");
+    });
+
+    $("stepResult").addEventListener("click", () => {
+      setCond(false);
+      filterPanel.classList.remove("open");
+      $("filterBtn").setAttribute("aria-expanded", "false");
+      if (state.view === "presale") { fitZone(); if (isMobile()) setSheet(0.56); return; }
+      fitZone();
+      if (isMobile()) setSheet(0.56);
     });
     document.addEventListener("click", (e) => {
       if (!panel.classList.contains("open")) return;
@@ -1535,7 +1674,9 @@
       renderAll();
       if (state.selected) {
         const c = DATA.complexes.find((x) => x.id === state.selected);
-        if (c) renderDetail(c, evalComplex(c));
+        const ev2 = c ? evalComplex(c) : null;
+        if (ev2) renderDetail(c, ev2);
+        else closeDetail();
       }
     }));
 

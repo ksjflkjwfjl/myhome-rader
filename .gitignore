@@ -8,3 +8,4 @@ venv/
 tests/__pycache__/
 homefit.db
 *.db-journal
+downloads/

@@ -47,8 +47,64 @@
     </div>
   </header>
 
-  <div class="fbar">
-    <div class="fbar-inner">
+  <div class="hero">
+    <div class="hero-inner">
+      <div class="hstep">
+        <span class="hstep-no">1</span>
+        <button class="hstep-btn" id="condBtn" aria-expanded="false" aria-controls="condPanel">
+          <span class="hstep-k">내 조건</span>
+          <span class="hstep-v" id="condLabel">연봉 8,000 · 현금 3억</span>
+        </button>
+      </div>
+
+      <span class="hstep-arrow" aria-hidden="true"></span>
+
+      <div class="hstep hstep--size">
+        <span class="hstep-no">2</span>
+        <div class="hstep-body">
+          <span class="hstep-k">평수</span>
+          <div class="seg size-seg" role="group" aria-label="평형">
+            <button data-size="p59"><b>20평대</b><i>59㎡</i></button>
+            <button data-size="p84" class="active"><b>30평대</b><i>84㎡</i></button>
+            <button data-size="p114"><b>40평대</b><i>114㎡</i></button>
+            <button data-size="p150"><b>50평대</b><i>펜트</i></button>
+          </div>
+        </div>
+      </div>
+
+      <span class="hstep-arrow" aria-hidden="true"></span>
+
+      <button class="hstep hstep--result" id="stepResult" aria-label="지도에서 결과 보기">
+        <span class="hstep-no">3</span>
+        <span class="hstep-body">
+          <span class="hstep-k">지도에서 결과</span>
+          <span class="hstep-v" id="stepResultText">예산 — · 0곳</span>
+        </span>
+        <svg class="hstep-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"></path></svg>
+      </button>
+
+      <div class="hero-right">
+        <div class="search-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4.5 4.5"></path>
+          </svg>
+          <input type="text" id="searchInput" inputmode="search" enterkeyhint="search" placeholder="단지명 · 지역명 (예: 송도)" aria-label="단지명 또는 지역명 검색" autocomplete="off">
+          <button class="search-clear" id="searchClear" aria-label="검색어 지우기" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+        </div>
+        <button class="filter-btn" id="filterBtn" aria-expanded="false" aria-controls="filterPanel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle>
+          </svg>
+          필터
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="filter-panel" id="filterPanel">
+    <div class="filter-inner">
       <div class="seg view-seg" role="tablist" aria-label="보기 전환">
         <button class="view-btn active" data-view="live" role="tab" aria-selected="true">실거래</button>
         <button class="view-btn" data-view="presale" role="tab" aria-selected="false">분양예정</button>
@@ -56,38 +112,9 @@
 
       <span class="fdiv" aria-hidden="true"></span>
 
-      <div class="search-pill">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4.5 4.5"></path>
-        </svg>
-        <input type="text" id="searchInput" inputmode="search" enterkeyhint="search" placeholder="단지명 · 지역명으로 찾기" aria-label="단지명 또는 지역명 검색" autocomplete="off">
-        <button class="search-clear" id="searchClear" aria-label="검색어 지우기" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
-        </button>
-      </div>
-
-      <span class="fdiv" aria-hidden="true"></span>
-
       <div class="seg mode-seg" role="tablist" aria-label="투자 방식">
         <button class="mode-btn active" data-mode="live" role="tab" aria-selected="true">실거주</button>
         <button class="mode-btn" data-mode="gap" role="tab" aria-selected="false">갭투자</button>
-      </div>
-
-      <span class="fdiv" aria-hidden="true"></span>
-
-      <button class="cond-btn" id="condBtn" aria-expanded="false" aria-controls="condPanel">
-        <svg class="cond-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-          <path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle>
-        </svg>
-        <span id="condLabel">연봉 8,000 · 현금 3억</span>
-        <svg class="cond-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
-      </button>
-
-      <span class="fdiv" aria-hidden="true"></span>
-
-      <div class="seg size-seg" role="group" aria-label="평형">
-        <button data-size="p84" class="active">84㎡</button>
-        <button data-size="p59">59㎡</button>
       </div>
 
       <span class="fdiv" aria-hidden="true"></span>
@@ -125,29 +152,31 @@
 
   <section class="cond-panel" id="condPanel" aria-label="매수 조건">
     <div class="cond-inner">
+      <div class="cond-summary" id="condSummary">내 예산 — · 대출 — · 월 —</div>
       <div class="cond-grid">
         <div class="field">
-          <label class="field-label" for="incomeRange">연봉 <span class="val" id="incomeLabel">8,000만</span></label>
-          <input type="range" id="incomeRange" min="3000" max="20000" step="100" value="8000" aria-label="연봉(만원)">
+          <label class="field-label" for="incomeRange">연봉 <span class="val" id="incomeLabel">5억</span></label>
+          <input type="range" id="incomeRange" min="3000" max="200000" step="500" value="50000" aria-label="연봉(만원)">
           <div class="quick-nums" data-quick="income">
-            <button data-income="5000">5천</button>
-            <button data-income="7000">7천</button>
-            <button data-income="8000">8천</button>
+            <button data-income="6000">6천</button>
             <button data-income="10000">1억</button>
-            <button data-income="13000">1.3억</button>
-            <button data-income="16000">1.6억</button>
+            <button data-income="20000">2억</button>
+            <button data-income="30000">3억</button>
+            <button data-income="50000">5억</button>
+            <button data-income="100000">10억</button>
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label" for="cashRange">보유현금 <span class="val" id="cashLabel">3억</span></label>
-          <input type="range" id="cashRange" min="0" max="200000" step="1000" value="30000" aria-label="보유현금(만원)">
+          <label class="field-label" for="cashRange">보유현금 <span class="val" id="cashLabel">10억</span></label>
+          <input type="range" id="cashRange" min="0" max="1000000" step="5000" value="100000" aria-label="보유현금(만원)">
           <div class="quick-nums" data-quick="cash">
             <button data-cash="10000">1억</button>
-            <button data-cash="20000">2억</button>
             <button data-cash="30000">3억</button>
             <button data-cash="50000">5억</button>
             <button data-cash="100000">10억</button>
+            <button data-cash="200000">20억</button>
+            <button data-cash="300000">30억</button>
           </div>
         </div>
 
@@ -298,6 +327,12 @@
       <div class="detail-panel" id="detailPanel" aria-live="polite"></div>
     </aside>
   </main>
+
+  <footer class="coverage-bar" aria-label="데이터 범위 안내">
+    <span class="cov-dot" aria-hidden="true"></span>
+    <span>현재 주요 거점 단지 우선 탑재 · 전국 전 단지 실시간 확장은 국토부 실거래가 API 연동으로 지원합니다.</span>
+    <a href="https://rt.molit.go.kr" target="_blank" rel="noopener">국토부 실거래가</a>
+  </footer>
 </div>
 
 <div class="cmbar" id="cmBar" hidden>

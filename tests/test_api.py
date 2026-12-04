@@ -146,12 +146,64 @@ class HomeFitApiTest(unittest.TestCase):
     def test_healthz_cache_version(self):
         body = self.client.get("/healthz").get_json()
         self.assertTrue(body["ok"])
-        self.assertEqual(body["cache"], "homefit-v4")
+        self.assertEqual(body["cache"], "homefit-v5")
         self.assertGreater(body["stories"], 0)
 
     def test_service_worker_version(self):
         sw = self.client.get("/sw.js").get_data(as_text=True)
-        self.assertIn('homefit-v4', sw)
+        self.assertIn('homefit-v5', sw)
+
+
+    # ── v5: 송도 커버리지 · 4평형 · 고연봉 ────────────────────
+    def test_songdo_coverage(self):
+        data = self.client.get("/api/load").get_json()
+        songdo = [c for c in data["complexes"] if c["zone"] == "songdo"]
+        self.assertGreaterEqual(len(songdo), 30)
+        self.assertGreaterEqual(len({c["dong"] for c in songdo}), 1)
+        for c in songdo:
+            for key in ("id", "name", "lat", "lng", "units", "year", "p84", "p114", "p150"):
+                self.assertIn(key, c)
+            self.assertGreater(c["units"], 0)
+            self.assertTrue(37.2 < c["lat"] < 37.6)
+            self.assertTrue(126.4 < c["lng"] < 126.8)
+        self.assertGreaterEqual(sum(1 for c in songdo if c["p114"]), 20)
+        self.assertGreaterEqual(sum(1 for c in songdo if c["p150"]), 4)
+        self.assertIn("songdo", [z["id"] for z in data["zones"]])
+
+    def test_four_size_tiers_present(self):
+        data = self.client.get("/api/load").get_json()
+        for key in ("p59", "p84", "p114"):
+            priced = [c for c in data["complexes"] if c.get(key)]
+            self.assertGreaterEqual(len(priced), 15, key)
+        self.assertGreaterEqual(len([c for c in data["complexes"] if c.get("p150")]), 10)
+        # 50평대·펜트는 실제 대형 평형이 있는 단지만
+        pent = [c for c in data["complexes"] if c.get("p150")]
+        self.assertGreaterEqual(len(pent), 10)
+
+    def test_high_income_budget(self):
+        payload = {"income": 50000, "cash": 100000, "buyer_type": "first",
+                   "rate_type": "periodic5", "base_rate": 4.2, "years": 30}
+        body = self.client.post("/api/calc", json=payload).get_json()
+        metro = body["metro_nonreg"]
+        # 연봉 5억은 DSR이 병목이 아니고 수도권 6억 상한이 먼저 걸린다 (현금 10억 → 15억)
+        self.assertAlmostEqual(metro["max_price"], 150000, delta=1)
+        self.assertLessEqual(metro["max_loan"], 60000 + 1)
+        self.assertIn("상한", metro["bottleneck"])
+        # 현금을 30억으로 늘리면 25억 초과 구간 2억 상한이 걸린다
+        body2 = self.client.post("/api/calc", json={**payload, "cash": 300000}).get_json()
+        self.assertGreater(body2["metro_nonreg"]["max_price"], 250000)
+        self.assertLessEqual(body2["metro_nonreg"]["max_loan"], 20000 + 1)
+
+    def test_costs_for_large_sizes(self):
+        payload = {"buyer_type": "first", "items": [
+            {"id": "songdo-centralpark-prugio", "p84": 104000, "p114": 185000, "p150": None},
+            {"id": "songdo-thesharp-central1", "p150": 201000},
+        ]}
+        res = self.client.post("/api/costs", json=payload).get_json()["results"]
+        self.assertIn("p114", res["songdo-centralpark-prugio"])
+        self.assertNotIn("p150", res["songdo-centralpark-prugio"])
+        self.assertIn("p150", res["songdo-thesharp-central1"])
+        self.assertGreater(res["songdo-thesharp-central1"]["p150"]["closing"], 0)
 
 
 if __name__ == "__main__":
