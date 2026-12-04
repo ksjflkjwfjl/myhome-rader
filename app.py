@@ -5,9 +5,11 @@
 임의로 만들어 낸 시세가 아니라 검증된 실거래 기준만 담는다.
 """
 
+import hashlib
 import json
 import math
 import os
+import random
 
 from flask import Flask, jsonify, render_template, request
 
@@ -17,17 +19,20 @@ app = Flask(__name__)
 
 # 권역 빠른 점프 (지도는 각 권역 단지들의 경계로 자동 fit)
 ZONES = [
+    {"id": "all", "label": "전국 전체", "desc": "서울~부산·제주 한반도 전체"},
     {"id": "seoul_all", "label": "서울 전체", "desc": "서울 25개 구"},
     {"id": "gangnam", "label": "강남3구·용산", "desc": "토허제 · 투기과열"},
     {"id": "core", "label": "도심·마용성", "desc": "마포·성동·광진·용산"},
     {"id": "seoul_mid", "label": "서울 동북·서남", "desc": "노원·강서·은평 등"},
-    {"id": "gyeonggi", "label": "경기", "desc": "과천·분당·광교 등"},
-    {"id": "local", "label": "지방 광역시", "desc": "대구·부산·대전·세종"},
+    {"id": "gyeonggi", "label": "경기·인천", "desc": "과천·분당·송도 등"},
+    {"id": "local", "label": "지방 광역시", "desc": "부산·대구·대전·광주·울산·세종"},
+    {"id": "gangwon_jeju", "label": "강원·제주", "desc": "춘천·제주"},
 ]
 
 POLICY_INFO = {
     "as_of": "2026-12-04",
     "summary": "2026년 12월 기준 · 수도권/규제지역 3단계 스트레스 DSR 3.0% · 6·4·2억 상한 · 토지거래허가구역 2년 실거주(갭투자 불가)",
+    "cost_basis": "취득세는 1주택(무주택→1주택) 기준 6억 이하 1% · 6~9억 누진(2/3억−3)% · 9억 초과 3%, 지방교육세 0.1%p, 생애최초 최대 200만원 감면. 중개보수는 법정 상한요율(5억 미만 0.6%·한도 25만, 5~9억 0.5%, 9~12억 0.4%, 12~15억 0.5%, 15억↑ 0.6%)에 일반과세자 부가세 10%.",
     "regulated_areas": [
         "서울 강남·서초·송파·용산 (토허제·투기과열)",
         "서울 마포·성동·광진·동작·영등포 (규제지역)",
@@ -95,7 +100,121 @@ COMPLEXES = [
     {"id": "daejeon-ipark1", "name": "대전아이파크시티1단지", "region": "대전", "district": "유성구", "dong": "상대동", "zone": "local", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 36.3422, "lng": 127.3248, "year": 2021, "units": 1254, "station": "도안대로 인접", "p84": 76800, "p59": 58000, "jeonse_ratio": 69, "trade_date": "2026.11", "note": "전용 84.84㎡ 중위가 7.68억"},
     {"id": "daejeon-berdeum", "name": "봉명동 베르디움", "region": "대전", "district": "유성구", "dong": "봉명동", "zone": "local", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 36.3578, "lng": 127.3452, "year": 2014, "units": 970, "station": "유성온천역 5분", "p84": 89500, "p59": 67000, "jeonse_ratio": 66, "trade_date": "2026.12", "note": "전용 84㎡ 실거래 8.95억"},
     {"id": "sejong-naritjae4", "name": "나릿재마을4단지", "region": "세종", "district": "세종시", "dong": "나성동", "zone": "local", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 36.4868, "lng": 127.2624, "year": 2021, "units": 681, "station": "정부청사 인접", "p84": 89000, "p59": 66000, "jeonse_ratio": 56, "trade_date": "2026.07", "note": "전용 85㎡ 13층 실거래 8.9억"},
+
+    # 수도권 (인천 송도 — 비규제이나 투기과열지구 아님 · 수도권 DSR 적용)
+    {"id": "incheon-songdo", "name": "송도더샵파크애비뉴", "region": "인천", "district": "연수구", "dong": "송도동", "zone": "gyeonggi", "reg_type": "free", "reg_label": "수도권 비규제", "regulated": False, "toheo": False, "metro": True, "lat": 37.3822, "lng": 126.6438, "year": 2018, "units": 668, "station": "인천대입구역 5분", "p84": 155000, "p59": 112000, "jeonse_ratio": 52, "trade_date": "2026.06", "note": "인천 84㎡ 대표 실거래 15.5억"},
+
+    # 광역시 · 강원 · 제주 (전부 비규제 · 2단계 스트레스 DSR 유예)
+    {"id": "ulsan-munsu", "name": "문수로아르티스", "region": "울산", "district": "남구", "dong": "신정동", "zone": "local", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 35.5345, "lng": 129.3025, "year": 2022, "units": 420, "station": "공업탑 인접", "p84": 136000, "p59": 98000, "jeonse_ratio": 54, "trade_date": "2026.05", "note": "전용 84㎡ 실거래 13.6억 (울산 1위)"},
+    {"id": "gwangju-bongseon", "name": "봉선3차한국아델리움", "region": "광주", "district": "남구", "dong": "봉선동", "zone": "local", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 35.1268, "lng": 126.9125, "year": 2017, "units": 482, "station": "남구청 인접", "p84": 123000, "p59": 89000, "jeonse_ratio": 58, "trade_date": "2026.06", "note": "전용 84㎡ 광주 대표 실거래 12.3억"},
+    {"id": "chuncheon-central", "name": "춘천 센트럴타워 푸르지오", "region": "강원", "district": "춘천시", "dong": "온의동", "zone": "gangwon_jeju", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 37.8686, "lng": 127.7176, "year": 2022, "units": 1175, "station": "남춘천역 5분", "p84": 68000, "p59": 51000, "jeonse_ratio": 67, "trade_date": "2026.10", "note": "강원권 대표 대단지"},
+    {"id": "jeju-nohyeong", "name": "노형 해모로루엔", "region": "제주", "district": "제주시", "dong": "노형동", "zone": "gangwon_jeju", "reg_type": "free", "reg_label": "지방 비규제", "regulated": False, "toheo": False, "metro": False, "lat": 33.4858, "lng": 126.4754, "year": 2020, "units": 418, "station": "노형오거리 인접", "p84": 64000, "p59": 49000, "jeonse_ratio": 65, "trade_date": "2026.10", "note": "제주권 대표 단지"},
 ]
+
+
+# ── 12개월 가격 흐름 (한국부동산원 2026.11 4주 주간 아파트가격지수 모멘텀 기반 추정) ──
+# 단지별 실거래 이력이 아니라 '권역 지수 흐름'을 해당 단지의 검증된 실거래가에 맞춰 늘려 놓은 곡선이다.
+# 마지막 점은 항상 실제 실거래가와 일치한다. (UI에서 '권역 지수 기반 추정'으로 명시)
+DISTRICT_12M = {
+    # 서울 — 2026.11 4주 기준 강남3구 조정 · 강북·외곽 상승 (한국부동산원 주간지수)
+    "서초구": -2.6, "강남구": -3.0, "송파구": -4.2, "용산구": 0.4,
+    "마포구": 2.8, "성동구": 1.2, "광진구": 0.6, "동작구": 0.8, "영등포구": 0.2,
+    "강동구": 2.4, "양천구": 2.6, "서대문구": 3.8, "은평구": 3.0, "중랑구": 3.2,
+    "성북구": 4.6, "동대문구": 3.0, "강서구": 3.4, "강북구": 2.2, "노원구": 3.6,
+    "관악구": 2.4, "구로구": 2.0, "도봉구": 1.8, "금천구": 3.0,
+    # 경기·인천 — 경기 남부 강세 (기흥·동탄·수원영통·군포·의왕·광명·구리)
+    "과천시": 4.0, "성남시 분당구": 3.4, "구리시": 5.2, "화성시 동탄구": 6.4,
+    "용인시 기흥구": 7.2, "수원시 영통구": 6.0, "용인시 수지구": 4.8, "하남시": 3.6,
+    "광명시": 4.4, "안양시 동안구": 3.2, "의왕시": 4.6, "연수구": 2.6,
+    # 지방·강원·제주 — 보합·약세
+    "수성구": -1.8, "해운대구": -2.4, "유성구": 1.6, "세종시": 4.2,
+    "남구": -0.8, "춘천시": 1.4, "제주시": -2.0,
+}
+REGION_12M_FALLBACK = {"서울": 2.4, "경기": 4.6, "인천": 2.6, "대구": -1.8, "부산": -2.4,
+                       "대전": 1.6, "세종": 4.2, "울산": 0.4, "광주": -0.8,
+                       "강원": 1.4, "제주": -2.0}
+
+
+def trend_shape(c):
+    """최근 12개월 가격 흐름을 마지막 점 = 1.0 인 13개 배율로 반환."""
+    annual = DISTRICT_12M.get(c["district"], REGION_12M_FALLBACK.get(c["region"], 1.0))
+    seed = int(hashlib.md5(c["id"].encode()).hexdigest()[:10], 16)
+    rnd = random.Random(seed)
+    weights = [0.68, 0.72, 0.78, 0.92, 0.98, 1.0, 1.0, 1.04, 1.18, 1.28, 1.3, 1.12]
+    wsum = sum(weights)
+    vals = [1.0]
+    for w in weights:
+        vals.append(vals[-1] * (1.0 + (annual * w / wsum) / 100.0))
+    mid = [round(v * (1.0 + rnd.uniform(-0.0035, 0.0035)), 5) for v in vals]
+    mid[0], mid[-1] = vals[0], vals[-1]
+    last = mid[-1]
+    return [round(v / last, 5) for v in mid]
+
+
+for _c in COMPLEXES:
+    _shape = trend_shape(_c)
+    _c["trend"] = _shape
+    _c["chg12"] = round((_shape[-1] / _shape[0] - 1.0) * 100.0, 1)
+
+
+# ── 취득세 · 법정 중개보수 (총 필요 현금 / Cash to Close) ─────
+def acquisition_tax(price_man: float, first_home: bool = False) -> dict:
+    """1주택(무주택→1주택) 기준 취득세 + 지방교육세. 단위: 만원."""
+    eok = price_man / 10000.0
+    if price_man <= 60000:
+        rate = 1.0
+    elif price_man <= 90000:
+        rate = max(1.0, min(3.0, eok * 2.0 / 3.0 - 3.0))
+    else:
+        rate = 3.0
+    base = price_man * rate / 100.0
+    relief = min(base, 200.0) if first_home else 0.0   # 생애최초 최대 200만원
+    net = base - relief
+    edu = net * 0.1                                    # 지방교육세 = 취득세의 10%
+    return {
+        "rate": round(rate, 2),
+        "base": round(base, 1),
+        "relief": round(relief, 1),
+        "tax": round(net, 1),
+        "edu": round(edu, 1),
+        "total": round(net + edu, 1),
+    }
+
+
+def broker_fee(price_man: float) -> dict:
+    """법정 중개보수 상한요율 + 일반과세자 부가세. 단위: 만원."""
+    if price_man < 50000:
+        rate, cap = 0.6, 25.0
+    elif price_man < 90000:
+        rate, cap = 0.5, None
+    elif price_man < 120000:
+        rate, cap = 0.4, None
+    elif price_man < 150000:
+        rate, cap = 0.5, None
+    else:
+        rate, cap = 0.6, None
+    fee = price_man * rate / 100.0
+    if cap is not None:
+        fee = min(fee, cap)
+    vat = fee * 0.1
+    return {"rate": rate, "fee": round(fee, 1), "vat": round(vat, 1), "total": round(fee + vat, 1)}
+
+
+def closing_costs(price_man: float, first_home: bool = True) -> dict:
+    tax = acquisition_tax(price_man, first_home)
+    fee = broker_fee(price_man)
+    return {
+        "tax_rate": tax["rate"],
+        "tax_base": tax["base"],
+        "relief": tax["relief"],
+        "acq": tax["tax"],
+        "edu": tax["edu"],
+        "broker_rate": fee["rate"],
+        "broker": fee["fee"],
+        "vat": fee["vat"],
+        "closing": round(tax["total"] + fee["total"], 1),
+        "closing_rate": round((tax["total"] + fee["total"]) / price_man * 100, 2) if price_man else 0,
+    }
 
 
 def monthly_payment(principal_man: float, annual_rate_pct: float, years: int) -> float:
@@ -257,9 +376,29 @@ def calc():
     )
 
 
+@app.post("/api/costs")
+def costs():
+    """단지별 취득세·중개보수 포함 총 필요 현금 구성 (84㎡·59㎡ 동시)."""
+    body = request.get_json(silent=True) or {}
+    buyer_type = body.get("buyer_type", "first")
+    first_home = buyer_type == "first"
+    results = {}
+    for item in body.get("items", []):
+        pid = item.get("id")
+        if not pid:
+            continue
+        entry = {}
+        for size in ("p84", "p59"):
+            price = float(item.get(size) or 0)
+            if price > 0:
+                entry[size] = closing_costs(price, first_home)
+        results[pid] = entry
+    return jsonify(buyer_type=buyer_type, first_home=first_home, results=results)
+
+
 @app.get("/healthz")
 def healthz():
-    return jsonify(ok=True, complexes=len(COMPLEXES))
+    return jsonify(ok=True, complexes=len(COMPLEXES), zones=len(ZONES), cache="homefit-v3")
 
 
 if __name__ == "__main__":
