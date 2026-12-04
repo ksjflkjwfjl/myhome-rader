@@ -60,6 +60,8 @@
     sort: store.get("sort", "fit"),
     psSort: store.get("psSort", "soon"),
     psContract: store.get("psContract", 0),
+    dailyArea: store.get("dailyArea", "all"),
+    dailySort: store.get("dailySort", "time"),
     detailTab: "info",
     q: "",
     noReg: store.get("noReg", false),
@@ -72,10 +74,16 @@
   };
 
   let DATA = { complexes: [], presales: [], regions: null, zones: [], policy: {} };
+  let STATS_AS_OF = "";
   let BUDGETS = null;
   let COSTS = {};
   let PPLANS = {};
   let STORY_COUNTS = {};
+  let DAILY = { areas: [], rows: [], source: null, generated_at: null, refreshing: false };
+  const D_MARKERS = new Map();
+  const MATCH_BY_NAME = new Map();
+  let dailySeq = 0;
+  let dailyRetry = 0;
   let STORY_TAGS = ["실거주", "관심", "분양", "학군·교통"];
   const CLIENT_ID = (() => {
     let id = store.get("client", "");
@@ -546,6 +554,8 @@
           ${gaugeHTML(c.jeonse_ratio)}
         </div>
 
+        ${v6TagsHTML(c)}
+
         <div class="pc-foot">
           <div class="pc-facts">
             ${subLine}
@@ -566,6 +576,20 @@
   const sizeLabel = () => SIZES[state.size].label;
   const sizeAreaLabel = (c) => (c && c["a" + state.size.slice(1)]) || SIZES[state.size].area;
   const sizeIsEst = (c) => !!c && (c.src === "환산" || !!(c.est && c.est.indexOf(state.size) >= 0));
+
+  /* v6 핵심 지표 — 최고가 대비 · 3개월 거래량 (국토부 실거래 신고 정리 스냅샷) */
+  function v6TagsHTML(c) {
+    const m = c.m;
+    if (!m) return "";
+    const ratio = m.ratio;
+    const cls = ratio >= 100 ? "sin" : ratio >= 90 ? "mid" : "low";
+    const label = ratio >= 100 ? `🔥 신고가 ${pct(ratio, 1)}%` : `최고가 대비 ${pct(ratio, 1)}%`;
+    return `<div class="pc-v6" title="${esc(m.danji || c.name)} ${esc(m.type)}㎡ · ${esc(m.as_of || "")} 실거래 기준">
+      <span class="v6-chip ${cls}">${label}</span>
+      ${m.vol3m !== null && m.vol3m !== undefined ? `<span class="v6-chip">3개월 <b>${m.vol3m}</b>건</span>` : ""}
+      ${m.peak ? `<span class="v6-note">역대최고 ${fmtShort(m.peak)}</span>` : ""}
+    </div>`;
+  }
 
   function renderList() {
     const rows = scoredList();
@@ -639,7 +663,7 @@
     const el = $("activeFilters");
     el.innerHTML = chips.length
       ? chips.join("")
-      : `<span class="fhint">${state.view === "presale" ? "카드를 눌러 분양 정보·자금계획 · 하트로 찜" : "카드를 눌러 상세 · 하트로 찜 · 비교로 1:1 대조"}</span>`;
+      : `<span class="fhint">${state.view === "presale" ? "카드를 눌러 분양 정보·자금계획 · 하트로 찜" : state.view === "daily" ? "카드를 눌러 신고가·학군·용적률까지 확인" : "카드를 눌러 상세 · 하트로 찜 · 비교로 1:1 대조"}</span>`;
     el.querySelectorAll("[data-clear]").forEach((b) => {
       b.addEventListener("click", () => {
         const k = b.dataset.clear;
@@ -753,6 +777,13 @@
 
   function renderMarkers() {
     if (!MAP) return;
+    if (state.view === "daily") {
+      MARKERS.forEach((marker, id) => { MAP.removeLayer(marker); MARKERS.delete(id); });
+      P_MARKERS.forEach((marker, id) => { MAP.removeLayer(marker); P_MARKERS.delete(id); });
+      renderDailyMarkers();
+      return;
+    }
+    D_MARKERS.forEach((marker, id) => { MAP.removeLayer(marker); D_MARKERS.delete(id); });
     if (state.view === "presale") {
       MARKERS.forEach((marker, id) => { MAP.removeLayer(marker); MARKERS.delete(id); });
       renderPresaleMarkers();
@@ -837,7 +868,37 @@
     declutterRaf = requestAnimationFrame(() => {
       declutterRaf = 0;
       if (state.view === "presale") declutterPresale();
+      else if (state.view === "daily") declutterDaily();
       else declutter();
+    });
+  }
+
+  function declutterDaily() {
+    if (!MAP) return;
+    const items = [];
+    D_MARKERS.forEach((marker, id) => {
+      const r = marker._r;
+      if (!r) return;
+      const c = findComplexByName(r.name);
+      if (!c) return;
+      const p = MAP.latLngToContainerPoint([c.lat, c.lng]);
+      const text = fmtShort(r.price);
+      items.push({
+        marker, r, x: p.x, y: p.y,
+        w: Math.max(46, text.length * 7.6 + 20), h: 32,
+        prio: (state.selected === "d:" + id || state.hot === "d:" + id ? -1000 : 0)
+          + (r.sin ? 0 : 20) + Math.max(0, 99 - (r.price || 0) / 100000),
+      });
+    });
+    items.sort((a, b) => a.prio - b.prio);
+    const placed = [];
+    items.forEach((it) => {
+      const box = { l: it.x - it.w / 2, r: it.x + it.w / 2, t: it.y - it.h, b: it.y + 2 };
+      const force = state.selected === "d:" + it.r.id || state.hot === "d:" + it.r.id;
+      const hit = placed.some((o) => overlapRatio(box, o) > 0.3);
+      const el = it.marker.getElement();
+      if (el) el.classList.toggle("pin--hidden", hit && !force);
+      if (!hit || force) placed.push(box);
     });
   }
 
@@ -917,6 +978,19 @@
 
   function fitZone(animate = true) {
     if (!MAP) return;
+    if (state.view === "daily") {
+      const pts = dailyRows().map((r) => findComplexByName(r.name)).filter(Boolean).map((c) => [c.lat, c.lng]);
+      if (!pts.length) return;
+      const mapH = MAP.getSize().y || 1;
+      const bottomPad = isMobile() ? Math.round(Math.min(viewportH() * 0.42, mapH * 0.46)) : 56;
+      MAP.fitBounds(L.latLngBounds(pts), {
+        paddingTopLeft: [isMobile() ? 16 : 64, 84],
+        paddingBottomRight: [isMobile() ? 16 : 56, bottomPad],
+        maxZoom: 15,
+        animate,
+      });
+      return;
+    }
     if (state.view === "presale") {
       const rows = filterPresales();
       if (!rows.length) return;
@@ -1086,6 +1160,7 @@
     $("detailPanel").classList.remove("open");
     renderMarkers();
     document.querySelectorAll(".pcard").forEach((row) => row.classList.remove("selected"));
+    document.querySelectorAll(".drow").forEach((row) => row.classList.remove("selected"));
     if (isMobile()) setSheet(0.56);
   }
 
@@ -1130,6 +1205,8 @@
       <div class="dcell"><div class="k">추정 전세 (${c.jeonse_ratio}%)</div><div class="v mono">${fmtEok(ev.jeonse)}</div></div>
       <div class="dcell"><div class="k">전세 끼고 갭</div><div class="v mono">${fmtEok(ev.gapNeed)}</div></div>
       <div class="dcell"><div class="k">월 원리금 (${state.years}년 · ${state.baseRate.toFixed(1)}%)</div><div class="v mono">${(plan ? plan.monthly : ev.monthly).toLocaleString("ko-KR")}만</div></div>
+      ${c.m ? `<div class="dcell key"><div class="k">최고가 대비 · ${esc(c.m.type)}㎡</div><div class="v mono">${pct(c.m.ratio, 1)}% <small>역대최고 ${fmtShort(c.m.peak)}</small></div></div>
+      <div class="dcell"><div class="k">3개월 거래량</div><div class="v mono">${c.m.vol3m !== null && c.m.vol3m !== undefined ? c.m.vol3m + "건" : "—"}</div></div>` : ""}
       <div class="dcell wide"><div class="k">이 지역 예산 한도</div><div class="v mono">${fmtEok(ev.scope.max_price)} <small>${ev.scope.bottleneck}</small></div></div>`;
 
     const lat = c.lat.toFixed(6);
@@ -1167,6 +1244,7 @@
         ${sizeTable}
         <div class="dgrid">${cells}</div>
         ${trendChart(c)}
+        ${c.m ? `<div class="note v6-note-block"><b>최고가 대비 ${pct(c.m.ratio, 1)}%</b> · ${esc(c.m.type)}㎡ 최근 월 실거래 평균 ${fmtEok(c.m.now)} ÷ 역대 월 최고 ${fmtEok(c.m.peak)}${c.m.peak_month ? ` (${esc(c.m.peak_month)})` : ""} · 최근 3개월 전체 평형 ${c.m.vol3m}건. 국토교통부 실거래 신고분 정리 값(${esc(c.m.as_of || STATS_AS_OF || "2026.11")} 기준).</div>` : ""}
         <div class="note"><b>실거래 기록</b> · ${c.note} (${c.trade_date} 신고 기준)</div>
         <div class="section-label">지도에서 더 보기</div>
         <div class="link-row">
@@ -1427,7 +1505,8 @@
       const goingUp = sheetPx < snaps[1] - 1;
       if (goingUp) {
         setSheet(snaps[1] / viewportH());
-        (state.view === "presale" ? $("presaleBox") : $("buyBox")).scrollIntoView({ behavior: "smooth", block: "start" });
+        const target = state.view === "presale" ? $("presaleBox") : state.view === "daily" ? $("dailyBox") : $("buyBox");
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
         setSheet(snaps[0] / viewportH());
       }
@@ -1520,6 +1599,9 @@
     if (state.view === "presale") {
       renderPresaleBox();
       renderPresaleList();
+    } else if (state.view === "daily") {
+      renderDailyBox();
+      renderDailyList();
     } else {
       renderBuyBox();
       renderList();
@@ -1533,6 +1615,12 @@
     if (!el) return;
     if (state.view === "presale") {
       el.textContent = `분양 ${filterPresales().length}곳 보기`;
+      return;
+    }
+    if (state.view === "daily") {
+      const rows = dailyRows();
+      const sin = rows.filter((r) => r.sin).length;
+      el.textContent = `오늘 ${rows.length}건 · 신고가 ${sin}`;
       return;
     }
     const rows = filterRows().map((c) => evalComplex(c)).filter(Boolean);
@@ -1553,6 +1641,7 @@
         if (state.selected || state.psSelected) closeDetail();
         renderAll();
         if (v === "presale" && !Object.keys(PPLANS).length) refreshPresalePlans();
+        if (v === "daily") fetchDaily();
         fitZone();
       });
     });
@@ -1599,6 +1688,7 @@
       filterPanel.classList.remove("open");
       $("filterBtn").setAttribute("aria-expanded", "false");
       if (state.view === "presale") { fitZone(); if (isMobile()) setSheet(0.56); return; }
+      if (state.view === "daily") { fitZone(); if (isMobile()) setSheet(0.56); return; }
       fitZone();
       if (isMobile()) setSheet(0.56);
     });
@@ -1718,6 +1808,14 @@
         renderPresaleList();
         return;
       }
+      if (state.view === "daily") {
+        state.dailySort = e.target.value;
+        store.set("dailySort", state.dailySort);
+        $("sortSelect").value = state.dailySort;
+        $("sortSelectMobile").value = state.dailySort;
+        renderDailyList();
+        return;
+      }
       state.sort = e.target.value;
       store.set("sort", state.sort);
       $("sortSelect").value = state.sort;
@@ -1734,6 +1832,7 @@
       renderList();
     });
     $("storiesBtn").addEventListener("click", openStoryFeed);
+    if ($("dailyRefresh")) $("dailyRefresh").addEventListener("click", () => fetchDaily(true));
     if ($("storiesFab")) $("storiesFab").addEventListener("click", openStoryFeed);
     $("storyClose").addEventListener("click", closeStoryFeed);
     $("storyModal").querySelector("[data-story-close]").addEventListener("click", closeStoryFeed);
@@ -1772,6 +1871,10 @@
   const SORT_PS = `<option value="soon">청약 임박 순</option>
     <option value="price_asc">낮은 분양가 순</option>
     <option value="units_desc">세대수 많은 순</option>`;
+  const SORT_DAILY = `<option value="time">최근 계약 순</option>
+    <option value="sin">신고가 먼저</option>
+    <option value="price_desc">높은 금액 순</option>
+    <option value="ratio_asc">최고가 대비 낮은 순</option>`;
   let chromeView = null;
 
   function renderViewChrome() {
@@ -1781,26 +1884,32 @@
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
     const ps = state.view === "presale";
+    const dl = state.view === "daily";
     document.body.classList.toggle("view-presale", ps);
-    $("buyBox").hidden = ps;
-    if (ps) $("gapStrip").hidden = true;
+    document.body.classList.toggle("view-daily", dl);
+    $("buyBox").hidden = ps || dl;
+    if (ps || dl) $("gapStrip").hidden = true;
     $("presaleBox").hidden = !ps;
+    $("dailyBox").hidden = !dl;
     document.querySelectorAll(".ps-legend").forEach((el) => { el.hidden = !ps; });
-    if ($("peekBtn")) $("peekBtn").textContent = ps ? "요약 보기" : "예산 보기";
+    if ($("peekBtn")) $("peekBtn").textContent = ps ? "요약 보기" : dl ? "거래 요약" : "예산 보기";
     if (chromeView !== state.view) {
       chromeView = state.view;
-      const opts = ps ? SORT_PS : SORT_LIVE;
+      const opts = ps ? SORT_PS : (dl ? SORT_DAILY : SORT_LIVE);
       ["sortSelect", "sortSelectMobile"].forEach((sid) => {
         const sel = $(sid);
         if (!sel) return;
         sel.innerHTML = opts;
-        sel.value = ps ? state.psSort : state.sort;
+        sel.value = ps ? state.psSort : dl ? state.dailySort : state.sort;
       });
     }
     const badgeK = $("mapModeBadge").querySelector(".k");
-    if (badgeK) badgeK.textContent = ps ? "분양예정" : (state.mode === "gap" ? "갭투자" : "실거주");
+    if (badgeK) badgeK.textContent = ps ? "분양예정" : dl ? "오늘 실거래" : (state.mode === "gap" ? "갭투자" : "실거주");
     if (ps) {
       $("mapBadgeText").textContent = `분양 ${filterPresales().length}곳`;
+    } else if (dl) {
+      const rows = dailyRows();
+      $("mapBadgeText").textContent = `${rows.length}건 · 신고가 ${rows.filter((r) => r.sin).length}`;
     } else if (BUDGETS) {
       $("mapBadgeText").textContent = state.mode === "gap" ? `갭 ${fmtShort(state.cash)}` : `예산 ${fmtShort(BUDGETS.metro_nonreg.max_price)}`;
     }
@@ -2481,6 +2590,350 @@
     document.body.classList.remove("modal-open");
   }
 
+  /* ══ 오늘의 실거래 (v6 · 국토부 실거래 신고 정리) ═══════════ */
+  const AREA_CODES = { "서울": "11", "인천": "28", "경기": "41" };
+  const AREA_LABELS = { "11": "서울", "28": "인천", "41": "경기" };
+
+  const normName = (s) => String(s || "")
+    .replace(/[\s·.\-()&]/g, "")
+    .replace(/\d+차/g, "")
+    .replace(/\d+단지/g, "");
+
+  function buildDailyIndex() {
+    MATCH_BY_NAME.clear();
+    DATA.complexes.forEach((c) => {
+      [c.name, c.alias].filter(Boolean).forEach((n) => {
+        const k = normName(n);
+        if (k && !MATCH_BY_NAME.has(k)) MATCH_BY_NAME.set(k, c);
+      });
+    });
+  }
+
+  function findComplexByName(name) {
+    const n = normName(name);
+    if (!n) return null;
+    if (MATCH_BY_NAME.has(n)) return MATCH_BY_NAME.get(n);
+    let best = null;
+    MATCH_BY_NAME.forEach((c, k) => {
+      if (!best && n.startsWith(k) && n.length - k.length <= 10) best = c;
+    });
+    return best;
+  }
+
+  const dailyRowCode = (r) => r.code || AREA_CODES[r.area] || "";
+
+  function dailyRows() {
+    const q = state.q.trim().toLowerCase();
+    return (DAILY.rows || []).filter((r) => {
+      if (state.dailyArea !== "all" && dailyRowCode(r) !== state.dailyArea) return false;
+      if (q) {
+        const hay = [r.name, r.gu, r.dong, r.where, r.elementary].join(" ").toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function dailySorted(rows) {
+    const list = [...rows];
+    const dnum = (r) => (r.contract || "").split(".").join("");
+    if (state.dailySort === "price_desc") list.sort((a, b) => (b.price || 0) - (a.price || 0));
+    else if (state.dailySort === "ratio_asc") list.sort((a, b) => (a.ratio || 999) - (b.ratio || 999));
+    else if (state.dailySort === "sin") list.sort((a, b) => (Number(b.sin) - Number(a.sin)) || (dnum(b).localeCompare(dnum(a))));
+    else list.sort((a, b) => dnum(b).localeCompare(dnum(a)));
+    return list;
+  }
+
+  async function fetchDaily(force) {
+    const seq = ++dailySeq;
+    const box = $("dailyBox");
+    if (box && !DAILY.rows.length) box.classList.add("is-loading");
+    try {
+      const res = await fetch("/api/daily" + (force ? "?area=11,28,41" : ""));
+      if (!res.ok) throw new Error("daily " + res.status);
+      const json = await res.json();
+      if (seq !== dailySeq) return;
+      if (!json.ok) throw new Error("daily");
+      DAILY = json;
+      dailyRetry = 0;
+      if (json.refreshing && dailyRetry < 2) {
+        dailyRetry += 1;
+        setTimeout(() => { if (seq === dailySeq) fetchDaily(true); }, 5000);
+      }
+      if (box) box.classList.remove("is-loading");
+      const loaded = (json.rows || []).length;
+      if ($("dailyTabN")) {
+        $("dailyTabN").hidden = !loaded;
+        $("dailyTabN").textContent = loaded;
+      }
+      if ($("dailyDot")) $("dailyDot").hidden = !(json.areas || []).some((a) => a.live);
+      if (state.view === "daily") {
+        renderAll();
+        if (!state.selected) fitZone();
+      } else {
+        renderDailyBox();
+      }
+    } catch (e) {
+      if (box) box.classList.remove("is-loading");
+    }
+  }
+
+  function dailyAggregate() {
+    const areas = (DAILY.areas || []).filter((a) => state.dailyArea === "all" || a.code === state.dailyArea);
+    const rows = dailyRows();
+    const sum = (key) => areas.reduce((s, a) => s + ((a.summary && a.summary[key]) || 0), 0);
+    const top = rows.reduce((m, r) => (!m || (r.price || 0) > (m.price || 0) ? r : m), null);
+    return {
+      areas,
+      total: sum("total"),
+      shown: rows.length,
+      sin: sum("sin"),
+      hot: sum("hot_sin"),
+      direct: sum("direct"),
+      top,
+      date: (areas.find((a) => a.date) || {}).date || null,
+      live: areas.some((a) => a.live),
+      fetched: (areas.find((a) => a.fetched_at) || {}).fetched_at || null,
+    };
+  }
+
+  function renderDailyBox() {
+    const agg = dailyAggregate();
+    const fmtDate = (d) => (d ? `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일` : "오늘");
+    $("dailyDateLabel").textContent = `${fmtDate(agg.date)} 신고분 · ${state.dailyArea === "all" ? "서울·인천·경기" : AREA_LABELS[state.dailyArea]}`;
+    $("dailyTotal").textContent = agg.total ? agg.total.toLocaleString("ko-KR") + "건" : "—";
+    $("dailySub").textContent = agg.top
+      ? `오늘 최고가 ${agg.top.name} ${fmtEok(agg.top.price)}`
+      : "국토부 실거래 신고 기준";
+    $("dailySin").textContent = agg.sin;
+    $("dailyHot").textContent = `🔥 ${agg.hot}건`;
+    $("dailyFacts").innerHTML = `
+      <span class="dfact"><b>${agg.shown}</b>건 표시</span>
+      <span class="dfact"><b>${agg.direct}</b>건 직거래</span>
+      <span class="dfact"><b>${agg.areas.length}</b>개 권역</span>
+      <span class="dfact muted">${agg.live ? "실시간" : "저장본"}${agg.fetched ? " · " + agg.fetched.slice(5) + " 기준" : ""}</span>`;
+    const chips = [{ code: "all", label: "전체" }].concat((DAILY.areas || []).map((a) => ({
+      code: a.code, label: a.label, n: (a.summary && a.summary.total) || 0,
+    })));
+    $("dailyChips").innerHTML = chips.map((c) => `
+      <button class="dchip${state.dailyArea === c.code ? " on" : ""}" data-darea="${c.code}">
+        ${c.label}${c.n ? `<b>${c.n}</b>` : ""}
+      </button>`).join("");
+    $("dailyChips").querySelectorAll("[data-darea]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.dailyArea = b.dataset.darea;
+        store.set("dailyArea", state.dailyArea);
+        closeDetail();
+        renderAll();
+        fitZone();
+      });
+    });
+    $("dailySource").textContent = DAILY.source ? `출처 · ${DAILY.source.name}` : "출처 · 국토교통부 실거래 신고 정리";
+    $("dailySource").title = DAILY.source ? DAILY.source.note || "" : "";
+  }
+
+  function dailyTagsHTML(r) {
+    const tags = [];
+    if (r.sin) tags.push(`<span class="dtag hot">🔥 ${r.ratio >= 100 ? "신고가" : "평형신고가"}</span>`);
+    if (r.ratio) {
+      const cls = r.ratio >= 100 ? "up" : r.ratio >= 90 ? "mid" : "low";
+      tags.push(`<span class="dtag ${cls}">최고가 대비 ${pct(r.ratio, 1)}%</span>`);
+    }
+    if (r.vol3m !== null && r.vol3m !== undefined) tags.push(`<span class="dtag">3개월 ${r.vol3m}건</span>`);
+    if (r.far) tags.push(`<span class="dtag">용적 ${pct(r.far, 1)}%</span>`);
+    if (r.bcr) tags.push(`<span class="dtag">건폐 ${pct(r.bcr, 1)}%</span>`);
+    if (r.elementary) tags.push(`<span class="dtag">${esc(r.elementary.replace(/^.*?(?=[가-힣]*초등학교)/, ""))}${r.walk_min ? " 도보 " + r.walk_min + "분" : ""}</span>`);
+    return tags.join("");
+  }
+
+  function dailyCardHTML(r) {
+    const matched = findComplexByName(r.name);
+    const delta = r.delta ? (r.delta > 0 ? `▲ ${fmtEok(r.delta)}` : `▼ ${fmtEok(-r.delta)}`) : "";
+    const sel = state.selected === "d:" + r.id ? " selected" : "";
+    return `
+      <article class="drow${sel}${r.sin ? " is-sin" : ""}" data-did="${r.id}" tabindex="0" role="button" aria-label="${esc(r.name)} 거래 상세">
+        <div class="drow-main">
+          <div class="drow-top">
+            <b class="drow-name">${esc(r.name)}</b>
+            ${matched ? '<span class="drow-link">지도</span>' : ""}
+            <span class="drow-loc">${esc(r.gu)} ${esc(r.dong)}</span>
+          </div>
+          <div class="drow-spec">${r.area_m2 ? pct(r.area_m2, 1) + "㎡ " : ""}${r.pyeong ? r.pyeong + "평" : ""}${r.floor ? " · " + r.floor + "층" : ""} · ${esc(r.deal || "거래")} · ${esc((r.contract || "").replace(/\./g, "."))}${r.built ? " · " + r.built + "년" : ""}${r.units ? " " + r.units.toLocaleString("ko-KR") + "세대" : ""}</div>
+          <div class="drow-tags">${dailyTagsHTML(r)}</div>
+        </div>
+        <div class="drow-right">
+          <div class="drow-price mono">${r.price ? fmtEok(r.price) : "—"}</div>
+          ${delta ? `<div class="drow-delta ${r.delta > 0 ? "up" : "down"}">${delta}</div>` : ""}
+        </div>
+      </article>`;
+  }
+
+  function renderDailyList() {
+    const rows = dailySorted(dailyRows());
+    const agg = dailyAggregate();
+    $("listTitle").innerHTML = `오늘의 실거래 <b>${rows.length}</b>건`;
+    $("listCount").textContent = state.dailyArea === "all"
+      ? `서울·인천·경기 · 신고 ${agg.total.toLocaleString("ko-KR")}건 중 표시`
+      : `${AREA_LABELS[state.dailyArea]} · 신고 ${agg.total.toLocaleString("ko-KR")}건 중 표시`;
+    $("peekTitle").textContent = `오늘의 실거래 ${rows.length}건`;
+    $("peekSub").textContent = `신고가 ${agg.sin} · 직거래 ${agg.direct}건`;
+    renderActiveFilters();
+
+    const el = $("aptList");
+    CARD_EL.clear();
+    if (!rows.length) {
+      el.innerHTML = `<div class="empty">
+        <b>표시할 거래가 없습니다</b>
+        <p>권역을 바꾸거나 검색어를 지워 보세요. 신고 자료는 오후에 늘어납니다.</p>
+      </div>`;
+      renderMarkers();
+      return;
+    }
+    el.innerHTML = rows.map(dailyCardHTML).join("");
+    el.querySelectorAll(".drow").forEach((card) => {
+      const id = card.dataset.did;
+      card.addEventListener("click", () => openDailyDetail(id, true));
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDailyDetail(id, true); }
+      });
+      card.addEventListener("mouseenter", () => setDailyHot(id));
+      card.addEventListener("mouseleave", () => setDailyHot(null));
+    });
+    renderMarkers();
+  }
+
+  function setDailyHot(id) {
+    D_MARKERS.forEach((marker, rid) => {
+      const root = marker.getElement();
+      const pin = root && root.firstElementChild;
+      if (pin) pin.classList.toggle("is-hot", rid === id);
+    });
+    scheduleDeclutter();
+  }
+
+  function dailyPinHTML(r, hot, selected) {
+    const cls = ["pin", "pin--daily"];
+    if (r.sin) cls.push("pin--sin");
+    if (selected) cls.push("selected");
+    if (hot) cls.push("is-hot");
+    return `<div class="${cls.join(" ")}" data-pin="${r.id}">
+      <span class="pin-body"><span class="pin-price">${fmtShort(r.price)}</span></span>
+      <span class="pin-tail"></span>
+      <span class="pin-name">${esc(r.name)}</span>
+    </div>`;
+  }
+
+  function renderDailyMarkers() {
+    if (!MAP) return;
+    const seen = new Set();
+    dailyRows().forEach((r) => {
+      const c = findComplexByName(r.name);
+      if (!c) return;
+      const hot = state.hot === "d:" + r.id;
+      const selected = state.selected === "d:" + r.id;
+      const html = dailyPinHTML(r, hot, selected);
+      const sig = `${hot}|${selected}`;
+      let marker = D_MARKERS.get(r.id);
+      if (!marker) {
+        marker = L.marker([c.lat, c.lng], {
+          icon: L.divIcon({ className: "pin-wrap", html, iconSize: [0, 0], iconAnchor: [0, 0] }),
+          riseOnHover: true,
+          keyboard: false,
+        });
+        marker._r = r;
+        marker._sig = sig;
+        marker.on("click", (e) => { L.DomEvent.stopPropagation(e); openDailyDetail(r.id, true); });
+        marker.addTo(MAP);
+        D_MARKERS.set(r.id, marker);
+      } else {
+        marker._r = r;
+        if (marker._sig !== sig) {
+          marker._sig = sig;
+          marker.setIcon(L.divIcon({ className: "pin-wrap", html, iconSize: [0, 0], iconAnchor: [0, 0] }));
+        }
+      }
+      marker.setZIndexOffset(selected ? 900 : (hot ? 800 : 300));
+      seen.add(r.id);
+    });
+    D_MARKERS.forEach((marker, id) => {
+      if (!seen.has(id)) { MAP.removeLayer(marker); D_MARKERS.delete(id); }
+    });
+  }
+
+  function openDailyDetail(id, fromList) {
+    const r = dailyRows().find((x) => x.id === id) || (DAILY.rows || []).find((x) => x.id === id);
+    if (!r) return;
+    state.selected = "d:" + id;
+    state.psSelected = null;
+    const matched = findComplexByName(r.name);
+    renderMarkers();
+    document.querySelectorAll(".drow").forEach((row) => row.classList.toggle("selected", row.dataset.did === id));
+    renderDailyDetail(r, matched);
+    $("detailPanel").classList.add("open");
+    if (isMobile()) setSheet(0.97);
+    if (matched && (fromList || isMobile())) flyToComplex(matched);
+    const scroller = $("detailPanel").querySelector(".detail-body");
+    if (scroller) scroller.scrollTop = 0;
+  }
+
+  function renderDailyDetail(r, matched) {
+    const cells = [
+      r.price ? `<div class="dcell key"><div class="k">거래 금액</div><div class="v mono">${fmtEok(r.price)}</div></div>` : "",
+      r.area_m2 ? `<div class="dcell"><div class="k">전용면적</div><div class="v mono">${pct(r.area_m2, 2)}㎡ <small>${r.pyeong ? r.pyeong + "평" : ""}</small></div></div>` : "",
+      r.ratio ? `<div class="dcell key"><div class="k">최고가 대비</div><div class="v mono">${pct(r.ratio, 1)}% <small>${r.type_peak ? "타입최고 " + fmtShort(r.type_peak) : ""}</small></div></div>` : "",
+      (r.vol3m !== null && r.vol3m !== undefined) ? `<div class="dcell"><div class="k">3개월 거래</div><div class="v mono">${r.vol3m}건</div></div>` : "",
+      r.type_peak ? `<div class="dcell"><div class="k">타입 최고가</div><div class="v mono">${fmtEok(r.type_peak)}</div></div>` : "",
+      r.jeonse ? `<div class="dcell"><div class="k">전세가</div><div class="v mono">${fmtEok(r.jeonse)}</div></div>` : "",
+      r.floor ? `<div class="dcell"><div class="k">층 · 거래방식</div><div class="v" style="font-size:13px">${r.floor}층 · ${esc(r.deal || "—")}</div></div>` : "",
+      r.built ? `<div class="dcell"><div class="k">준공 · 세대수</div><div class="v" style="font-size:13px">${r.built}년${r.age ? ` (${r.age}년차)` : ""}${r.units ? ` · ${r.units.toLocaleString("ko-KR")}세대` : ""}</div></div>` : "",
+      (r.far || r.bcr) ? `<div class="dcell"><div class="k">용적률 · 건폐율</div><div class="v" style="font-size:13px">${r.far ? pct(r.far, 1) + "%" : "—"} / ${r.bcr ? pct(r.bcr, 1) + "%" : "—"}</div></div>` : "",
+      r.elementary ? `<div class="dcell wide"><div class="k">학군</div><div class="v" style="font-size:13px">${esc(r.elementary)}${r.walk_min ? ` 도보 ${r.walk_min}분` : ""}${r.distance_m ? ` (${r.distance_m}m)` : ""}${r.mid_district ? ` · ${esc(r.mid_district)}` : ""}</div></div>` : "",
+    ].filter(Boolean).join("");
+
+    const kakaoQ = `${r.name} ${r.gu} ${r.dong}`;
+    const links = `
+      ${matched ? `<button class="link-btn primary" id="dGoFit">HomeFit 단지 상세</button>` : ""}
+      <a class="link-btn" href="https://map.kakao.com/link/search/${encodeURIComponent(kakaoQ)}" target="_blank" rel="noopener">카카오맵 ${ICON.ext}</a>
+      <a class="link-btn" href="https://land.naver.com/search/search.naver?query=${encodeURIComponent(kakaoQ)}" target="_blank" rel="noopener">네이버부동산</a>
+      ${DAILY.source ? `<a class="link-btn" href="${DAILY.source.url}" target="_blank" rel="noopener">신고 자료</a>` : ""}`;
+
+    $("detailPanel").innerHTML = `
+      <div class="detail-head">
+        <button class="icon-btn d-back" id="detailClose" aria-label="목록으로 돌아가기">${ICON.back}</button>
+        <div class="detail-head-main">
+          <div class="badges">
+            <span class="badge b-ps-soon">오늘의 실거래</span>
+            ${r.sin ? `<span class="badge b-ok">🔥 ${r.ratio >= 100 ? "신고가" : "평형신고가"}</span>` : ""}
+            <span class="badge b-free">${esc(r.deal || "거래")}</span>
+          </div>
+          <div class="detail-title">${esc(r.name)}</div>
+          <div class="detail-meta">${esc(r.where || r.gu + " " + r.dong)} · ${esc((r.contract || "").replace(/\./g, "."))} 계약</div>
+        </div>
+      </div>
+      <div class="detail-body">
+        <div class="banner ${r.sin ? "ok" : "warn"}">
+          ${r.sin ? ICON.check : ICON.alert}
+          <span>${r.sin
+            ? `이번 거래가 직전 최고가를 넘어선 신고가입니다. 최고가 대비 ${pct(r.ratio || 0, 1)}%${r.delta ? ` · 직전 대비 ${r.delta > 0 ? "+" : "-"}${fmtEok(Math.abs(r.delta))}` : ""}.`
+            : `최고가 대비 ${pct(r.ratio || 0, 1)}% 수준의 거래입니다${r.type_peak ? ` (타입최고 ${fmtEok(r.type_peak)})` : ""}.`}</span>
+        </div>
+        <div class="dgrid">${cells || `<div class="dcell wide"><div class="k">거래 정보</div><div class="v" style="font-size:13px">신고 자료에 상세 항목이 없습니다.</div></div>`}</div>
+        ${matched ? `<div class="note"><b>HomeFit 등록 단지</b> · ${esc(matched.name)}${matched.m ? ` · 최근 3개월 ${matched.m.vol3m}건 · 최고가 대비 ${pct(matched.m.ratio, 1)}% (${esc(matched.m.type)}㎡)` : ""}</div>` : ""}
+        <div class="section-label">지도에서 더 보기</div>
+        <div class="link-row">${links}</div>
+        <div class="rate-note">
+          <b>자료 기준</b> · 국토교통부 실거래 신고분을 정리한 값입니다. 신고가·최고가 대비는 같은 타입 직전 최고가와 비교한 비율이고,
+          3개월 건수는 해당 단지 전체 평형의 최근 3개월 신고 건수입니다. 계약 해제·정정 신고로 값이 달라질 수 있습니다.
+          ${DAILY.generated_at ? `<br>불러온 시각 ${esc(DAILY.generated_at)}` : ""}
+        </div>
+      </div>`;
+
+    $("detailClose").addEventListener("click", closeDetail);
+    if ($("dGoFit")) {
+      $("dGoFit").addEventListener("click", () => openDetail(matched.id, true));
+    }
+  }
+
   /* ── 시작 ──────────────────────────────────────────────── */
   let splashDone = false;
   function hideSplash(minDelayFrom) {
@@ -2514,7 +2967,9 @@
 
     if (!DATA.zones.some((z) => z.id === state.zone)) state.zone = "all";
     if (!Array.isArray(DATA.presales)) DATA.presales = [];
+    if (DATA.stats_meta) STATS_AS_OF = DATA.stats_meta.as_of || "";
     STORY_COUNTS = DATA.story_counts || {};
+    buildDailyIndex();
     if (Array.isArray(DATA.story_tags) && DATA.story_tags.length) STORY_TAGS = DATA.story_tags;
     state.compare = state.compare.filter((id) => DATA.complexes.some((c) => c.id === id));
     [...FAVS].forEach((id) => { if (!DATA.complexes.some((c) => c.id === id)) FAVS.delete(id); });
@@ -2535,6 +2990,7 @@
     syncStoryTotal();
     await refreshBudgets();
     refreshPresalePlans();
+    if (state.view === "daily") fetchDaily();
     renderCompareBar();
     fitZone(false);
     setTimeout(() => { if (MAP) MAP.invalidateSize(); fitZone(false); }, 320);

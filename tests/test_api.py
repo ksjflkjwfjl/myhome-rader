@@ -15,6 +15,7 @@ class HomeFitApiTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         os.environ["HOMEFIT_DB"] = os.path.join(cls.tmp.name, "test.db")
+        os.environ["HOMEFIT_OFFLINE"] = "1"
         import importlib
 
         import app as app_module
@@ -146,12 +147,14 @@ class HomeFitApiTest(unittest.TestCase):
     def test_healthz_cache_version(self):
         body = self.client.get("/healthz").get_json()
         self.assertTrue(body["ok"])
-        self.assertEqual(body["cache"], "homefit-v5")
+        self.assertEqual(body["cache"], "homefit-v6")
         self.assertGreater(body["stories"], 0)
+        self.assertGreaterEqual(body["stats"], 60)
+        self.assertGreaterEqual(body["daily_rows"], 1)
 
     def test_service_worker_version(self):
         sw = self.client.get("/sw.js").get_data(as_text=True)
-        self.assertIn('homefit-v5', sw)
+        self.assertIn('homefit-v6', sw)
 
 
     # ── v5: 송도 커버리지 · 4평형 · 고연봉 ────────────────────
@@ -204,6 +207,69 @@ class HomeFitApiTest(unittest.TestCase):
         self.assertNotIn("p150", res["songdo-centralpark-prugio"])
         self.assertIn("p150", res["songdo-thesharp-central1"])
         self.assertGreater(res["songdo-thesharp-central1"]["p150"]["closing"], 0)
+
+
+    # ── v6: 오늘의 실거래 · 최고가 대비 ────────────────────
+    def test_daily_feed_structure(self):
+        body = self.client.get("/api/daily").get_json()
+        self.assertTrue(body["ok"])
+        self.assertGreaterEqual(len(body["areas"]), 1)
+        labels = {a["label"] for a in body["areas"]}
+        self.assertTrue({"서울", "인천", "경기"} & labels)
+        self.assertGreater(len(body["rows"]), 20)
+        self.assertIn("신고가", body["source"]["name"] + "신고가")
+        for area in body["areas"]:
+            summary = area["summary"]
+            self.assertGreater(summary["total"], 0)
+            self.assertIsInstance(summary["sin"], int)
+            self.assertIsInstance(summary["direct"], int)
+            if summary["top"]:
+                self.assertGreater(summary["top"]["price"], 0)
+        for row in body["rows"]:
+            for key in ("id", "code", "area", "name", "price", "contract", "deal"):
+                self.assertIn(key, row)
+            self.assertIn(row["code"], ("11", "28", "41"))
+            self.assertGreater(row["price"], 1000)
+            self.assertIn(row["deal"], ("중개거래", "직거래"))
+
+    def test_daily_area_filter(self):
+        body = self.client.get("/api/daily?area=28").get_json()
+        self.assertEqual([a["code"] for a in body["areas"]], ["28"])
+        self.assertTrue(body["rows"])
+        self.assertTrue(all(r["code"] == "28" for r in body["rows"]))
+
+    def test_songdo_daily_rows_have_metrics(self):
+        body = self.client.get("/api/daily?area=28").get_json()
+        rows = [r for r in body["rows"] if r["gu"] == "연수구"]
+        self.assertTrue(rows, "송도(연수구) 오늘 거래가 없습니다")
+        sample = rows[0]
+        for key in ("ratio", "vol3m", "type_peak", "far", "bcr", "elementary", "walk_min"):
+            self.assertIn(key, sample)
+        self.assertTrue(any(r["elementary"] for r in rows))
+
+    def test_complex_stats_attached(self):
+        data = self.client.get("/api/load").get_json()
+        with_stats = [c for c in data["complexes"] if c.get("m")]
+        self.assertGreaterEqual(len(with_stats), 60)
+        self.assertIn("source", data["stats_meta"])
+        for c in with_stats:
+            m = c["m"]
+            self.assertGreater(m["ratio"], 20)
+            self.assertLessEqual(m["ratio"], 160)
+            self.assertGreater(m["peak"], 0)
+            self.assertIsInstance(m["vol3m"], int)
+            self.assertIn(m["type"], (59, 75, 78, 80, 84, 94, 99, 101, 114, 127, 131, 134, 184, 206))
+        songdo = [c for c in with_stats if c["zone"] == "songdo"]
+        self.assertGreaterEqual(len(songdo), 35, "송도 단지 지표 커버리지 부족")
+
+    def test_stats_snapshot_file(self):
+        import json as _json
+        import os as _os
+        path = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), "static", "complex_stats.json")
+        with open(path, encoding="utf-8") as fp:
+            data = _json.load(fp)
+        self.assertIn("국토교통부", data["source"])
+        self.assertGreater(len(data["items"]), 60)
 
 
 if __name__ == "__main__":

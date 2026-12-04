@@ -106,7 +106,8 @@
   <div class="filter-panel" id="filterPanel">
     <div class="filter-inner">
       <div class="seg view-seg" role="tablist" aria-label="보기 전환">
-        <button class="view-btn active" data-view="live" role="tab" aria-selected="true">실거래</button>
+        <button class="view-btn active" data-view="live" role="tab" aria-selected="true">실거래 지도</button>
+        <button class="view-btn" data-view="daily" role="tab" aria-selected="false">오늘의 실거래<b class="view-dot" id="dailyDot" hidden></b></button>
         <button class="view-btn" data-view="presale" role="tab" aria-selected="false">분양예정</button>
       </div>
 
@@ -266,7 +267,33 @@
         <button class="pk-btn" id="peekBtn">예산 보기</button>
       </div>
 
+      <div class="viewtabs" id="viewTabs" role="tablist" aria-label="보기 전환">
+        <button class="view-btn viewtab active" data-view="live" role="tab" aria-selected="true">실거래 지도</button>
+        <button class="view-btn viewtab" data-view="daily" role="tab" aria-selected="false">오늘의 실거래<b class="viewtab-n" id="dailyTabN" hidden>0</b></button>
+        <button class="view-btn viewtab" data-view="presale" role="tab" aria-selected="false">분양예정</button>
+      </div>
+
       <div class="side-scroll" id="sideScroll">
+        <section class="psbox dailybox" id="dailyBox" aria-label="오늘의 실거래 요약" hidden>
+          <div class="psbox-top">
+            <div>
+              <div class="psbox-k"><span class="live-dot" aria-hidden="true"></span><span id="dailyDateLabel">오늘의 실거래</span></div>
+              <div class="psbox-v mono" id="dailyTotal">—</div>
+              <div class="psbox-sub" id="dailySub">국토부 실거래 신고 기준</div>
+            </div>
+            <div class="psbox-r">
+              <div class="psbox-stat"><b id="dailySin">0</b><span>신고가</span></div>
+              <div class="psbox-pct" id="dailyHot">🔥 0건</div>
+            </div>
+          </div>
+          <div class="daily-facts" id="dailyFacts"></div>
+          <div class="daily-chips" id="dailyChips" role="group" aria-label="권역 선택"></div>
+          <div class="daily-foot">
+            <span class="daily-src" id="dailySource">출처 · 국토교통부 실거래 신고 정리</span>
+            <button class="story-refresh" id="dailyRefresh" type="button">새로고침</button>
+          </div>
+        </section>
+
         <section class="psbox" id="presaleBox" aria-label="분양 예정 요약" hidden>
           <div class="psbox-top">
             <div>
@@ -288,8 +315,7 @@
               <div class="buybox-k"><span class="live-dot" aria-hidden="true"></span><span id="budgetScopeLabel">수도권 비규제 기준</span></div>
               <div class="buybox-v mono" id="budgetValue">—</div>
               <div class="buybox-sub" id="budgetSubLabel">대출 — · 월 —</div>
-            </div>
-            <div class="buybox-r">
+            </div>            <div class="buybox-r">
               <div class="buybox-stat"><b id="affordCount">0</b><span>매수 가능</span></div>
               <div class="buybox-pct" id="affordPct">전체 0곳</div>
             </div>

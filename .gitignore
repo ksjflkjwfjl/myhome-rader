@@ -9,3 +9,6 @@ tests/__pycache__/
 homefit.db
 *.db-journal
 downloads/
+.tmp/
+browser/
+projects/myhome-radar/browser/

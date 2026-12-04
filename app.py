@@ -391,6 +391,101 @@ for _c in COMPLEXES:
     _c["chg12"] = round((_shape[-1] / _shape[0] - 1.0) * 100.0, 1)
 
 
+# ── v6: 단지별 최고가 대비 · 3개월 거래량 (국토부 실거래 신고 정리 스냅샷, scripts/build_complex_stats.py) ──
+STATS_PATH = os.path.join(BASE_DIR, "static", "complex_stats.json")
+
+
+def load_complex_stats():
+    try:
+        with open(STATS_PATH, encoding="utf-8") as fp:
+            data = json.load(fp)
+    except Exception:
+        return {}, {}
+    items = data.get("items") or {}
+    meta = {k: data.get(k) for k in ("as_of", "source", "source_url", "built_at", "note")}
+    return items, meta
+
+
+COMPLEX_STATS, STATS_META = load_complex_stats()
+for _c in COMPLEXES:
+    _stat = COMPLEX_STATS.get(_c["id"])
+    if _stat and _stat.get("ratio"):
+        _c["m"] = {
+            "ratio": _stat.get("ratio"),
+            "peak": _stat.get("peak"),
+            "peak_month": _stat.get("peak_month"),
+            "now": _stat.get("now"),
+            "now_month": _stat.get("now_month"),
+            "vol3m": _stat.get("vol3m"),
+            "type": _stat.get("type"),
+            "danji": _stat.get("danji"),
+            "as_of": _stat.get("as_of"),
+        }
+
+
+# ── v6: 오늘의 실거래 피드 (아파트미 일별 현황 → 1시간 캐시 · 실패 시 저장 스냅샷) ──
+import time  # noqa: E402
+
+import apt2_feed  # noqa: E402
+
+DAILY_TTL = 3600
+_daily_lock = threading.Lock()
+_daily_state = {}   # code -> {"area": {...}, "fetched_at": ts, "live": bool}
+_daily_busy = set()
+
+
+def _seed_daily_snapshot():
+    snap = apt2_feed.load_snapshot()
+    for code, area in (snap.get("areas") or {}).items():
+        _daily_state[code] = {"area": area, "fetched_at": 0.0, "live": False}
+
+
+_seed_daily_snapshot()
+
+
+def _refresh_daily(code: str) -> None:
+    if os.environ.get("HOMEFIT_OFFLINE"):
+        return
+    with _daily_lock:
+        if code in _daily_busy:
+            return
+        _daily_busy.add(code)
+
+    def work():
+        try:
+            parsed = apt2_feed.parse_daily(apt2_feed.fetch_daily(code), code)
+            if not parsed.get("rows"):
+                return
+            meta = apt2_feed.AREA_BY_CODE.get(code, {})
+            area = {
+                "code": code,
+                "label": meta.get("label", code),
+                "date": parsed.get("date"),
+                "total": parsed.get("total"),
+                "summary": apt2_feed.summarize(parsed),
+                "districts": parsed.get("districts") or [],
+                "rows": parsed["rows"],
+            }
+            with _daily_lock:
+                _daily_state[code] = {"area": area, "fetched_at": time.time(), "live": True}
+        except Exception:  # 수집 실패 · 일시 차단 → 기존 스냅샷 유지
+            pass
+        finally:
+            with _daily_lock:
+                _daily_busy.discard(code)
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _daily_row_payload(area: dict) -> list:
+    keep = ("id", "code", "area", "gu", "dong", "where", "name", "price", "delta", "sin", "ratio",
+            "vol3m", "type_peak", "pyeong_peak", "jeonse", "area_m2", "pyeong", "floor",
+            "deal", "contract", "built", "age", "units", "far", "bcr", "elementary",
+            "walk_min", "distance_m", "mid_district")
+    return [{k: r.get(k) for k in keep} for r in area.get("rows") or []]
+
+
+
 # ── 취득세 · 법정 중개보수 (총 필요 현금 / Cash to Close) ─────
 def acquisition_tax(price_man: float, first_home: bool = False) -> dict:
     """1주택(무주택→1주택) 기준 취득세 + 지방교육세. 단위: 만원."""
@@ -975,6 +1070,49 @@ def service_worker():
     return res
 
 
+@app.get("/api/daily")
+def daily_api():
+    """오늘의 실거래 — 권역별 신고 현황 요약 + 카드 목록 (1시간 캐시, 실패 시 스냅샷)."""
+    wanted = [c.strip() for c in (request.args.get("area") or "").split(",") if c.strip()]
+    codes = [c for c in wanted if c in apt2_feed.AREA_BY_CODE] or [a["code"] for a in apt2_feed.AREAS]
+    now = time.time()
+    with _daily_lock:
+        state = {k: dict(v) for k, v in _daily_state.items()}
+    areas, rows, refreshing = [], [], False
+    for code in codes:
+        entry = state.get(code)
+        if not entry or (now - entry["fetched_at"]) >= DAILY_TTL:
+            _refresh_daily(code)
+            refreshing = True
+        if not entry:
+            continue
+        area = entry["area"]
+        areas.append({
+            "code": area.get("code", code),
+            "label": area.get("label"),
+            "date": area.get("date"),
+            "total": area.get("total"),
+            "summary": area.get("summary") or {},
+            "districts": area.get("districts") or [],
+            "live": entry["live"],
+            "fetched_at": (datetime.fromtimestamp(entry["fetched_at"], KST).strftime("%Y-%m-%d %H:%M")
+                           if entry["fetched_at"] else None),
+        })
+        rows.extend(_daily_row_payload(area))
+    return jsonify(
+        ok=True,
+        areas=areas,
+        rows=rows,
+        refreshing=refreshing,
+        source={
+            "name": "국토교통부 실거래 신고분 정리 · 아파트미(apt2.me) 일별 현황",
+            "url": "https://apt2.me/apt/AptDaily.jsp",
+            "note": "신고가·직거래·최고가 단지는 신고 자료를 정리한 값이며, 계약 해제·정정으로 달라질 수 있습니다.",
+        },
+        generated_at=datetime.now(KST).strftime("%Y-%m-%d %H:%M"),
+    )
+
+
 @app.get("/api/load")
 def load():
     with open(os.path.join(BASE_DIR, "static", "regions.json"), encoding="utf-8") as fp:
@@ -999,6 +1137,7 @@ def load():
         story_tags=STORY_TAGS,
         regions=regions,
         zones=ZONES,
+        stats_meta=STATS_META,
     )
 
 
@@ -1049,8 +1188,12 @@ def healthz():
         conn.close()
     except Exception:
         stories = -1
+    with _daily_lock:
+        daily_areas = len(_daily_state)
+        daily_rows = sum(len(v["area"].get("rows") or []) for v in _daily_state.values())
     return jsonify(ok=True, complexes=len(COMPLEXES), presales=len(PRESALE_COMPLEXES),
-                   stories=stories, zones=len(ZONES), cache="homefit-v5")
+                   stories=stories, zones=len(ZONES), stats=len(COMPLEX_STATS),
+                   daily_areas=daily_areas, daily_rows=daily_rows, cache="homefit-v6")
 
 
 if __name__ == "__main__":
