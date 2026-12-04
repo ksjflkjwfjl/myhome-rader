@@ -1,0 +1,42 @@
+{
+  "id": "/",
+  "name": "HomeFit · 내 연봉·현금으로 찾는 내집마련 실거래 지도",
+  "short_name": "HomeFit",
+  "description": "2026년 12월 대출규제로 역산한 내 매수 예산과 실거래가를 실제 지도에서 확인하는 내집마련 레이더.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#F37021",
+  "theme_color": "#F37021",
+  "lang": "ko",
+  "dir": "ltr",
+  "categories": ["finance", "lifestyle", "utilities"],
+  "icons": [
+    {
+      "src": "/static/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icon-192-maskable.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/static/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
