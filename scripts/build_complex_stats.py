@@ -193,7 +193,12 @@ def build_one(c: dict, used: set) -> dict | None:
     if not found:
         return None
     doro, danji = found["DORO"], found["DANJI_NM"]
-    entry = {"doro": doro, "danji": danji, "si": found.get("SI", "").strip()}
+    si = (found.get("SI") or "").strip()
+    # 동 이름이 주소에 없고 이름도 완전히 같지 않으면 다른 지역 동명 단지로 본다
+    name_ok = norm(danji) == norm(c["name"]) or (c.get("alias") and norm(danji) == norm(c["alias"]))
+    if c.get("dong") and c["dong"] not in si and not (name_ok and c["district"] in si):
+        return None
+    entry = {"doro": doro, "danji": danji, "si": si}
 
     # 평형 목록
     try:
